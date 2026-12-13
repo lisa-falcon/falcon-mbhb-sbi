@@ -1,0 +1,184 @@
+# =============================================================================
+# One MBHB source in the one-day LDC1-1 window (Radler, or one injection)
+# -----------------------------------------------------------------------------
+# Graph:  z --> s (clean signal) --> x (= s + noise) --> tokens
+#   z       11 parameters (coordinates.py), phi0 and psi marginalised: the flows live in 9 dimensions
+#   s       simulator.CleanSignalLframe (config.py: CleanSignal for frame ssb)
+#   x       simulator.AddNoise; observed = the Radler data (data.py --radler). The injection pipeline replaces
+#           the observation and the noise seed per injection (scripts/pipeline.sh, OBSERVED= / NOISE_SEED=).
+#   tokens  embeddings.FugeMultiChannelChirpTokenizer
+# Run from the repository root (falcon resolves ./src and ./data from the CWD):
+#   sbatch submit_radler.sbatch              (the full pipeline, README.md)
+# =============================================================================
+# Sky/time frame the flows learn in: lframe (LISA frame, default) or ssb. config.py sets graph.s.simulator._target_
+# from it; env FRAME=... overrides it.
+frame: lframe
+
+# Ray actors of the deterministic simulator nodes s and tokens (x keeps 1: its noise stream has one seed).
+# config.py sets their num_actors and splits each node's GPU share; env SIM_ACTORS=... overrides it. 1 = least memory.
+sim_actors: 2
+
+logging:
+  wandb:
+    enabled: false
+    project: falcon-mbhb-sbi
+    group: radler
+    dir: ${run_dir}
+  local:
+    enabled: true
+
+paths:
+  imports: [./src]              # simulator, embeddings, model, priors (relative to the repository root = the CWD)
+
+buffer:
+  min_samples: 8000             # initial prior draw, and the prune floor
+  max_samples: 64000
+  validation_fraction: 0.2
+  simulate_when_full: false
+  simulate_while_training: false  # with wait_for_sims: every round sees exactly 4000 new draws from its region
+  simulate_count: 4000
+  simulate_interval: 1          # do not shorten (the driver would start a second batch before training sees the first)
+  snapshot_every: 0
+
+graph:
+  z:
+    evidence: [x, tokens]
+    scaffolds: [s]              # training only: what the SVD basis is fitted on
+    simulator:
+      _target_: falcon.priors.Product
+      hypercube_range: [-2.0, 2.0]
+      marginalize: [4, 8]       # phi0, psi
+      priors:
+        - [uniform, 5.0, 7.0]                 # 0  log10_Mc
+        - [uniform, 0.05, 0.25]               # 1  eta
+        - [uniform, 4.0, 5.5]                 # 2  log10_DL
+        - [uniform, -1.0, 1.0]                # 3  cos_iota
+        - [uniform, 0.0, 6.283185307179586]   # 4  phi0       (marginalised)
+        - [uniform, -0.0006844626967830253, 0.0006844626967830253]  # 5  t_c [Julian yr from TC_ABS]: +/- 6 h
+        - [uniform, 0.0, 6.283185307179586]   # 6  lambda
+        - [uniform, -1.0, 1.0]                # 7  sin_beta
+        - [uniform, 0.0, 3.141592653589793]   # 8  psi        (marginalised)
+        - [uniform, -1.0, 1.0]                # 9  a1
+        - [uniform, -1.0, 1.0]                # 10 a2
+    estimator:
+      _target_: falcon.estimators.FlowMatching   # config.py swaps in model.FastFlowMatching
+      # ---- round loop
+      max_rounds: 200
+      patience_rounds: 10       # stop after 10 rounds without improvement
+      prior_rounds: 0
+      max_epochs: 200           # per round
+      val_every_epochs: 3
+      patience_epochs: 12
+      batch_size: 128
+      discard_samples: true     # prune the buffer outside the new proposal region (round acceptance)
+      wait_for_sims: 4000       # a round starts once 4000 simulations from the last published region arrived
+      cache_on_device: true     # training buffer on the GPU (~9.5 GB at 64000 rows); false on small GPUs
+      # ---- networks q_c (conditional) and q_m (marginal): VelocityField(hidden, layers, time_dim)
+      hidden: 512
+      layers: 6
+      time_dim: 32
+      layernorm: false
+      # ---- optimiser
+      lr: 3.0e-4                # restored at every round start
+      betas: [0.9, 0.9]
+      grad_clip: 1.0
+      lr_decay_factor: 1.0      # 1.0 = no plateau decay
+      ema_decay: 0.995
+      embedding_epochs: 10      # embedding trained jointly for 10 epochs, then frozen for the round
+      # ---- flow matching
+      time_late_k: 8.0
+      time_late_mix: 0.5
+      sample_steps: 128
+      density_steps: 32
+      div_probes: 4             # Hutchinson probes in the ladder (validation NLL is exact)
+      # ---- proposal-region ladder
+      x_sigma: 3.0
+      delta_sigma: 1.0
+      min_keep_frac: 0.01
+      vratio: 0.8
+      v_min_ess: 1000
+      v_max_draws: 1048576
+      chain_depth: 1
+      n_region: 65536
+      n_mout: 65536
+      max_sample_passes: 64
+      ess_factor: 4.0
+      readout_draws: 65536
+      # ---- conditioning: chirp-token transformer (11 queries x 6 = 66) + Wiener-gain SVD of x on the clean s
+      embedding:
+        _target_: embeddings.Concat
+        _input_:
+          - _target_: fuge.nn.TransformerEmbedding
+            d_model: 128
+            n_heads: 4
+            n_layers: 4
+            d_ff: 512
+            dropout: 0.1
+            pooling: query
+            n_queries: 11           # one source per node
+            d_out: 6
+            _input_:
+              _target_: fuge.spectral.AdaptiveMultiChannelChirpTokenEmbedding
+              n_updates: 8
+              _input_: [tokens]
+          - _target_: falcon.embeddings.DynamicSVD   # config.py swaps in model.FastDynamicSVD
+            n_components: 64
+            fit_on_signal: true     # basis fitted on the clean signals s, applied to the noisy x
+            wiener: true
+            buffer_size: 512        # rows per basis update
+            momentum: 0.02
+            _input_: [x, s]
+    ray:
+      num_train_gpus: 0.4
+      num_sample_gpus: 0.3
+      num_train_cpus: 6
+      num_sample_cpus: 4
+
+  s:
+    # clean whitened A/E signal (2, 8640), summed over the sources (simulator.py)
+    parents: [z]
+    sample_chunk_size: 256
+    simulator:
+      _target_: simulator.CleanSignalLframe
+      signal_padding: 1         # 1: direct 24 h FFT; 2: synthesise 48 h and crop the central 24 h
+      chunk: 256
+    ray:
+      num_sample_gpus: 0.1
+      num_cpus: 1
+
+  x:
+    # x = s + noise; z gives the batch size only (the noise does not depend on the parameters)
+    parents: [s, z]
+    sample_chunk_size: 256
+    simulator:
+      _target_: simulator.AddNoise
+      chunk: 256
+      seed: 0                   # one fixed noise stream: keep num_actors at 1
+    observed: ./data/radler/x_obs_ours_1d.npy
+    ray:
+      num_sample_gpus: 0.1
+      num_cpus: 1
+
+  tokens:
+    # joint A/E chirp tokens (n_tokens, 13) (embeddings.py)
+    parents: [x]
+    sample_chunk_size: 256
+    simulator:
+      _target_: embeddings.FugeMultiChannelChirpTokenizer
+      n_channels: 2
+      k_min: 32
+      k_max: 2048
+      n_tokens: 192
+      n_peaks: 1
+      n_dlnf: 10
+      dlnf_max: 0.4
+      f_min: 1.0e-3
+      f_max: 3.0e-1
+    ray:
+      num_sample_gpus: 0.1      # > 0: the tokenizer runs on the GPU
+      num_cpus: 1
+
+# falcon's posterior readout after training: q_c draws inside the x_sigma contour (one .npz per draw)
+sample:
+  posterior:
+    n: 5000

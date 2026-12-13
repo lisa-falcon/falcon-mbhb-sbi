@@ -1,0 +1,12 @@
+# run outputs (output/slurm/ itself is kept: Slurm does not create the log folder)
+output/*
+!output/slurm/
+output/slurm/*
+!output/slurm/.gitkeep
+wandb/
+# the LDC file is downloaded (README), not versioned
+*.hdf5
+# python
+__pycache__/
+*.pyc
+.pytest_cache/

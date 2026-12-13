@@ -1,0 +1,45 @@
+# Tested versions (Python 3.11, CUDA 12), including every dependency of the four repositories in
+# ~/falcon-mbhb-sbi-ev. Install exactly as in README.md "Installation", three commands in this order:
+#
+#   pip install -r requirements.txt
+#   pip install --no-deps -e <ev>/falcon -e <ev>/fuge -e <ev>/GW_response -e <ev>/blackjax-mbhb
+#   pip install "jax[cuda12]==0.10.2" nvidia-cudnn-cu12==9.8.0.87
+#
+# Pins that matter:
+#   rippleGW 0.2.1   blackjax-mbhb imports ripplegw.waveforms.IMRPhenomD; rippleGW >= 0.3 moved it into
+#                    ripplegw.waveforms.cbc and the import fails.
+#   torch 2.5.1      CUDA 12 build. An unpinned torch resolves to a CUDA 13 build that needs NVIDIA driver >= 580.
+#   jax 0.10.2       here without its CUDA plugin. torch 2.5.1 declares cuDNN == 9.1 and the JAX CUDA plugin
+#                    declares cuDNN >= 9.8, so pip cannot resolve both in one command. blackjax-mbhb declares
+#                    jax[cuda12] too, hence --no-deps for the four repositories (their dependencies are all here).
+#                    The third command adds the plugin and cuDNN 9.8 (torch runs with it); pip then warns that
+#                    torch wants 9.1, which is expected. A later `pip install` that resolves torch would "repair"
+#                    that by upgrading torch to the CUDA 13 build: after any later pip install, run
+#                    `python scripts/preflight.py`.
+
+torch==2.5.1
+jax==0.10.2
+jaxlib==0.10.2
+numpy==2.3.5
+scipy==1.17.0
+ml_dtypes==0.5.4
+rippleGW==0.2.1
+chex==0.1.90
+equinox==0.13.8
+optax==0.2.8
+blackjax @ git+https://github.com/handley-lab/blackjax@2180e29ffb645b2c46b76c768229c7c24212446c
+typing_extensions==4.16.0
+interpax==0.3.16
+jax-healpy==0.8.2
+h5py==3.15.1
+pyyaml==6.0.3
+omegaconf==2.3.0
+matplotlib==3.10.8
+corner==2.2.3
+arviz==0.23.4
+scikit-learn==1.8.0
+ray[default]==2.54.0
+grpcio==1.78.0
+coolname==3.0.0
+wandb==0.25.0
+pytest==9.2.0

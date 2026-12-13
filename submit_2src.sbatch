@@ -1,0 +1,34 @@
+#!/bin/bash
+#SBATCH --job-name=falcon_2src
+#SBATCH --account=gisr98614
+#SBATCH --partition=gpu_h100
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=16
+#SBATCH --gpus=1
+#SBATCH --mem=115G
+#SBATCH --time=09:00:00
+#SBATCH --signal=B:INT@900
+#SBATCH --output=output/slurm/2src_%j.out
+#SBATCH --error=output/slurm/2src_%j.out
+#
+# 2 overlapping MBHB signals in one day (data/two_source_ovl: Radler + injection(s), mergers 30 min apart), the
+# whole pipeline in one job (config_2src.yml: one estimator node per source, ordered by t_c):
+#   1. falcon training + posterior sampling (TIMEOUT 18000 s)
+#   2. falcon corners             -> <run>/plots/
+#   3. Gibbs (i-SIR) sampling      -> <run>/gibbs/ (one fresh flow per source, 512 chains x 120 sweeps; MCMC ESS)
+#   4. posterior waveforms        -> <run>/recon.npz
+#   5. FINAL FIGURE               -> <run>/compare_2src.png (SBI vs Gibbs corner + waveform reconstruction)
+#
+#     python src/data.py --sources 2            # once: data/two_source_ovl/ (CPU, ~1 min)
+#     sbatch submit_2src.sbatch
+#     export SMOKE=1; sbatch --export=ALL --time=01:00:00 submit_2src.sbatch             # plumbing test
+#     export EXISTING_RUN=output/<run>; sbatch --export=ALL --time=03:00:00 submit_2src.sbatch   # stages 2-5 only
+#
+# Options: the environment variables of scripts/pipeline.sh (GIBBS_ARGS, COMPARE_ARGS, LOCAL_12GB, ...).
+set -uo pipefail
+REPO="${SLURM_SUBMIT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+[ -f "$REPO/scripts/pipeline.sh" ] || { echo "FATAL: submit from the repository root" >&2; exit 1; }
+[ -f "$REPO/data/two_source_ovl/x_obs.npy" ] || { echo "FATAL: no observation: python src/data.py --sources 2" >&2; exit 1; }
+export CONFIG="${CONFIG:-config_2src.yml}" TAG="${TAG:-2src_ovl${FRAME:+_$FRAME}}" TIMEOUT="${TIMEOUT:-18000}"
+exec bash "$REPO/scripts/pipeline.sh"

@@ -1,0 +1,118 @@
+# Data
+
+All observations are built by `src/data.py` on the CPU, and the result is reproducible bit for bit. `tests/test_data.py`
+rebuilds them and compares. The script requires at least one option, and it never overwrites: a step whose outputs
+exist says so and is skipped. Delete the files to rebuild them.
+
+```
+data/
+  LDC1-1_MBHB_v2_FD.hdf5          the LDC1-1 ("Radler") file, downloaded (not in git)
+  radler/            x_obs_ours_1d.npy, z_true_1d.npy
+  injections/        settings.json, injection_000 .. injection_099/{x_obs.npy, z_true.npy, meta.json}
+  two_source_ovl/    x_obs.npy, z_true.npy, components.npz, summary.json
+  three_source_ovl/  the same for three sources
+```
+
+## The common format
+
+- **Observations.** Every observation `x_obs` is a `(2, 8640)` float32 array: the whitened A and E channels at a
+  10 s cadence over one day. The day is the fixed window centred on the Radler merger time, `TC_ABS`.
+- **Whitening.** The chain is Tukey taper -> rfft -> analysis band -> division by the noise amplitude -> irfft. It is
+  normalised so that pure noise has unit variance per sample. Simulations go through the identical chain
+  (`simulator.py`).
+- **Log-likelihood.** It is `-sc |x - h|^2 / 2` with `sc = 2M/n` (`ObservationPipeline.exponent_scale`).
+- **Truths.** `z_true` holds 11 numbers per source in the SSB frame, in falcon's column order:
+
+```
+0 log10_Mc   1 eta   2 log10_DL [Mpc]   3 cos_iota   4 phi0   5 t_c [Julian yr from TC_ABS]
+6 lambda     7 sin_beta   8 psi   9 a1   10 a2
+```
+
+  phi0 and psi are marginalised in every likelihood and posterior. N sources are N blocks side by side.
+
+## `--radler`
+
+The LDC1-1 MBHB-0 data ("Radler", noisy, frequency-domain generation). Download the file once:
+
+```bash
+wget https://lisa-ldc.in2p3.fr/media/uploads/LDC1-1_MBHB_v2_FD.hdf5 -P data/
+python src/data.py --radler
+```
+
+The file may sit in `data/` or in `data/radler/`.
+
+- **`x_obs_ours_1d.npy`.**
+  1. `mbhb_ns.ldc.load_merger_window` reads the 8640 TDI samples (X, Y, Z) centred on the merger and forms A, E, T.
+  2. `simulator.whiten_ldc_window` whitens A and E with the simulation chain.
+- **`z_true_1d.npy`** (float32, as in the paper). It comes from the file header (`H5LISA/GWSources/MBHB-0`) through
+  `coordinates.ldc_params_to_z`:
+  - Mc and eta from `Mass1` and `Mass2`, which are already detector-frame;
+  - `log10_DL` from `Distance` (Gpc -> Mpc);
+  - a1 and a2 from `Spin * cos(PolarAngleOfSpin)`;
+  - lambda, and sin_beta from `EclipticLatitude`;
+  - iota and psi from the initial orbital angular momentum (`InitialPolarAngleL`, `InitialAzimuthalAngleL`; LDC
+    manual eqs. 16-17), with psi reduced to [0, pi);
+  - phi0 = `PhaseAtCoalescence`;
+  - t_c = 0, because the window is centred on the merger.
+
+  The optimal SNR of this truth is 390.
+
+## `--injections N`
+
+```bash
+python src/data.py --injections 100            # [--seed 20261029] [--chunk 4]; ~20 s
+```
+
+These are the injections of the paper's coverage test, drawn from the single-source prior of `config_1src.yml`:
+
+- **Seeds.** Injection i gets three uint32 seeds from `SeedSequence(seed).spawn(N)[i]`:
+  - `parameter_seed`, for its parameters (uniform in the prior box);
+  - `noise_seed`, for its observation noise;
+  - `training_noise_seed`, for falcon's simulator during its training (`submit_injections.sbatch` passes it as
+    `NOISE_SEED`).
+- **Reproducibility.** Row i depends only on (seed, i). `--injections 10` gives the first ten of the 100, and an
+  interrupted run resumes with identical results.
+- **Signals.** Clean signals are computed in chunks of 4, aligned to absolute indices. The noise of each injection
+  is one realisation from its own key.
+- **`meta.json`.** It records the seeds, the optimal SNR and the truth.
+
+The 80 injections released with the paper's posteriors (`injection_XXX/event.npz`) have the same `x_obs` bit for bit.
+
+## `--sources N`
+
+```bash
+python src/data.py --sources 2                 # data/two_source_ovl/
+python src/data.py --sources 3                 # data/three_source_ovl/
+#   [--spacing 0.5] [--indices 54,97,34] [--seed 20261029] [--noise-seed 20261207] [--out DIR]
+```
+
+N overlapping mergers in one day:
+
+- **Source 1** is the Radler truth.
+- **Sources 2..N** are the injections listed in `--indices`: 54, 97 and 34 of the seed-20261029 population. They
+  are read from `data/injections/` when present, and otherwise drawn from the same population.
+- **Merger times.** Only the merger times are moved: `t_c,k = (k - (N-1)/2) * spacing` hours, k = 0..N-1. With the
+  default 0.5 h spacing, the 2-source mergers are at -15 / +15 min and the 3-source mergers at -30 / 0 / +30 min.
+- **Noise.** One noise realisation (seed 20261207) is used for every N, and it is independent of falcon's training noise.
+- **Ordering check.** The configs order the sources by merger time in the L-frame, so the script checks that the
+  L-frame merger times are increasing and inside the ±6 h prior. The L-frame and SSB `t_c` differ by up to ~500 s.
+
+Outputs:
+
+- `x_obs.npy`;
+- `z_true.npy`, `(11 N,)`, SSB;
+- `components.npz`, with `s` (the N clean signals, `(N, 2, 8640)`), `noise` and `z_true`. The waveform
+  reconstruction plots the true signals from it.
+- `summary.json`, with the SNRs (Radler 390, injection 54 306, injection 97 319), the pairwise overlaps and the
+  L-frame times.
+
+## Reproducibility note: import order
+
+`import mbhb_ns` switches JAX to 64-bit. rippleGW builds module-level constants when it is imported, so a rippleGW
+imported before mbhb_ns keeps 32-bit constants. Every simulation of the project, training included, used that order.
+Importing mbhb_ns first changes the waveforms at the 1e-4 level, and the data would no longer be reproduced bit for
+bit.
+
+The code therefore reaches mbhb_ns only through `coordinates.import_mbhb_ns()`, which imports rippleGW first, or
+through `simulator.import_stack()`, which calls it. Do the same in new code. `tests/test_simulator.py` checks the
+order.
