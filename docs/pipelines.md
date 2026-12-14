@@ -7,7 +7,7 @@ resolves `./src` and `./data/...` in the configs against the current directory.
 | pipeline   | data (`src/data.py`)   | config            | sbatch                      | final result                                  |
 |------------|------------------------|-------------------|-----------------------------|-----------------------------------------------|
 | Radler     | `--radler`             | `config_1src.yml` | `submit_radler.sbatch`      | `<run>/compare_1src.png`, `<run>/refine/summary.txt` |
-| injections | `--injections 100`     | `config_1src.yml` | `submit_injections.sbatch`  | the same, once per injection (Slurm array)    |
+| injections | `--injections 100`     | `config_1src.yml` | `submit_injections.sbatch`  | the same per injection; `OUTPUT_BASE/report.pdf` |
 | 2 sources  | `--sources 2`          | `config_2src.yml` | `submit_2src.sbatch`        | `<run>/compare_2src.png`, `<run>/gibbs/summary.txt` |
 | 3 sources  | `--sources 3`          | `config_3src.yml` | `submit_3src.sbatch`        | `<run>/compare_3src.png`, `<run>/gibbs/summary.txt` |
 
@@ -28,6 +28,7 @@ Everything a pipeline writes stays in the repository's `output/` folder:
 2  src/refine.py        refinement + NIS                         -> <run>/refine/
 3  src/reconstruction.py posterior waveforms (SBI, SBI + NIS)    -> <run>/recon.npz
 4  src/plot.py compare  SBI vs SBI + NIS corner + waveforms      -> <run>/compare_1src.png
+5  src/plot.py report   injections: all finished injections      -> OUTPUT_BASE/report.pdf, report.csv
    N sources:
 2  src/plot.py falcon   corner plots of falcon's draws           -> <run>/plots/
 3  src/gibbs.py         Gibbs (i-SIR) block sampling             -> <run>/gibbs/
@@ -101,7 +102,12 @@ Like stages 4-5 of the multi-source pipelines, with the final NIS posterior in p
   (angles from their grid conditional) and stores the 5/50/95 % bands of h and h - h_inj in `<run>/recon.npz`.
 - `src/plot.py compare` draws `<run>/compare_1src.png` in the layout of the paper's Radler figure: the corner of SBI
   and SBI + NIS with the NIS ESS, and the A/E waveform panels from 3 h before to 20 min after the merger and from
-  40 min before to 15 min after it.
+  40 min before to 15 min after it. An injection shows the whole day and 3 h before to 20 min after the merger
+  instead, with a title giving its index and optimal SNR (`meta.json`).
+- Injections, stage 5: `src/plot.py report --runs OUTPUT_BASE` collects the latest finished run of every injection
+  into `OUTPUT_BASE/report.pdf`: ESS against SNR, the table of index, SNR, ESS, k-hat and selected flow
+  (`report.csv`), then the `compare_1src.png` of every injection. Every array task rewrites it when it finishes, so
+  after the last task it holds the whole campaign. Rebuild it by hand with the same command.
 
 Both need the observation's `components.npz` (the injected signal h_inj). `data.py` writes it for the injections,
 and for Radler when `LDC1-1_MBHB_v2_FD_noiseless.hdf5` is present. Without it the pipeline skips the two stages with

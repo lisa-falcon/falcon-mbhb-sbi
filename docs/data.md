@@ -1,7 +1,8 @@
 # Data
 
-All observations are built by `src/data.py` on the CPU, and the result is reproducible bit for bit. `tests/test_data.py`
-rebuilds them and compares. The script requires at least one option, and it never overwrites: a step whose outputs
+All observations are built by `src/data.py` on the CPU. The Radler and multi-source observations are reproducible bit
+for bit, and `tests/test_data.py` rebuilds them and compares. `data/injections/` holds the 100 injections of the
+paper; `--injections N` draws a new population from the prior in the same format (see below). The script requires at least one option, and it never overwrites: a step whose outputs
 exist says so and is skipped. Delete the files to rebuild them.
 
 ```
@@ -74,7 +75,10 @@ The files may sit in `data/` or in `data/radler/`.
 python src/data.py --injections 100            # [--seed 20261029] [--chunk 4]; ~20 s
 ```
 
-These are the injections of the paper's coverage test, drawn from the single-source prior of `config_1src.yml`:
+`data/injections/` ships the 100 injections of the paper's coverage test, which the injection pipeline uses. The
+command draws a population from the single-source prior of `config_1src.yml` in the same format; it is not meant to
+regenerate the shipped files (they exist, so it skips them; build a new population in another folder or after
+deleting them):
 
 - **Seeds.** Injection i gets three uint32 seeds from `SeedSequence(seed).spawn(N)[i]`:
   - `parameter_seed`, for its parameters (uniform in the prior box);
@@ -89,8 +93,6 @@ These are the injections of the paper's coverage test, drawn from the single-sou
 - **`components.npz`.** The clean signal and the noise of `x_obs`. Injection folders made before this file existed
   get it on the next `--injections N` call; their `x_obs` is recomputed and must match bit for bit (otherwise the
   script stops and changes nothing).
-
-The 80 injections released with the paper's posteriors (`injection_XXX/event.npz`) have the same `x_obs` bit for bit.
 
 ## `--sources N`
 

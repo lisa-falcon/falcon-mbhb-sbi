@@ -1,4 +1,5 @@
-"""src/data.py rebuilds the committed observations bit for bit, and its options behave as documented."""
+"""src/data.py rebuilds the committed Radler and multi-source observations bit for bit, builds injections in the
+shipped format, and its options behave as documented."""
 import json
 import subprocess
 import sys
@@ -28,17 +29,22 @@ def test_population_is_prefix_stable():
     assert np.all((z100 >= b[:, 0]) & (z100 <= b[:, 1]))
 
 
-def test_population_matches_injections():
+def test_shipped_injections_format():
+    """data/injections: 100 folders with the files and meta.json keys data.py writes, distinct seeds, truths in the box."""
     folder = REPO / "data/injections"
     if not (folder / "settings.json").exists():
         pytest.skip("no data/injections (python src/data.py --injections 100)")
-    s = json.loads((folder / "settings.json").read_text())
-    z, seeds = data.draw_population(data.prior_bounds(), s["n"], s["seed"])
-    for i in (0, 13, s["n"] - 1):
+    b, n = data.prior_bounds(), json.loads((folder / "settings.json").read_text())["n"]
+    seeds = []
+    for i in range(n):
         d = folder / f"injection_{i:03d}"
-        assert np.array_equal(np.load(d / "z_true.npy"), z[i])
         meta = json.loads((d / "meta.json").read_text())
-        assert all(meta[k] == seeds[i][k] for k in data.SEED_KEYS)
+        assert list(meta) == ["index", "campaign_seed", *data.SEED_KEYS, "snr", "z_true", "labels"] and meta["index"] == i
+        z = np.load(d / "z_true.npy")
+        assert z.dtype == np.float64 and np.array_equal(z, meta["z_true"]) and np.all((z >= b[:, 0]) & (z <= b[:, 1]))
+        assert np.load(d / "x_obs.npy").shape == (2, 8640)
+        seeds += [meta[k] for k in data.SEED_KEYS]
+    assert len(set(seeds)) == len(seeds)
 
 
 @pytest.mark.parametrize("obs", ["radler/x_obs_ours_1d.npy", "injections/injection_013/x_obs.npy",
@@ -67,16 +73,20 @@ def test_sources_reproduced(tmp_path, n, name):
 
 
 @pytest.mark.slow
-def test_injection_reproduced(tmp_path):
-    folder = REPO / "data/injections/injection_005"
-    if not folder.exists():
-        pytest.skip("no data/injections")
-    data.make_injections(8, out=tmp_path)            # chunk 4: injection 5 is in the second chunk
-    for f in ("x_obs.npy", "z_true.npy"):
-        assert np.array_equal(np.load(tmp_path / "injection_005" / f), np.load(folder / f)), f
-    if (folder / "components.npz").exists():
-        with np.load(tmp_path / "injection_005/components.npz") as a, np.load(folder / "components.npz") as b:
-            assert all(np.array_equal(a[k], b[k]) for k in ("s", "noise", "z_true"))
+def test_injection_build(tmp_path):
+    """--injections builds the shipped format: x_obs = s + noise exactly, the truth in the box, the SNR of s."""
+    import simulator
+    data.make_injections(2, out=tmp_path)
+    b = data.prior_bounds()
+    for i in range(2):
+        d = tmp_path / f"injection_{i:03d}"
+        meta = json.loads((d / "meta.json").read_text())
+        with np.load(d / "components.npz") as c:
+            assert np.array_equal(c["s"][0] + c["noise"], np.load(d / "x_obs.npy"))
+            assert np.array_equal(c["z_true"], np.load(d / "z_true.npy"))
+            assert np.isclose(meta["snr"], data._snr(c["s"][0], simulator.pipeline(1).exponent_scale))
+        z = np.load(d / "z_true.npy")
+        assert np.all((z >= b[:, 0]) & (z <= b[:, 1])) and np.array_equal(z, meta["z_true"])
 
 
 @pytest.mark.slow

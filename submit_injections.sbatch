@@ -25,7 +25,7 @@
 # Options: the environment variables of scripts/pipeline.sh. The runs go to output/injections/ (a run is ~1.2 GB and
 # ~5000 files, 100 runs ~120 GB: check the quota of the disk, or export OUTPUT_BASE=<a scratch folder>).
 # Result per injection: <OUTPUT_BASE>/<date>-<job>-injNNN_<stamp>/compare_1src.png, refine/summary.txt
-# (+ nis_weights.npz).
+# (+ nis_weights.npz). All injections: <OUTPUT_BASE>/report.pdf (+ report.csv), rewritten by every task when it finishes.
 set -uo pipefail
 REPO="${SLURM_SUBMIT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 [ -f "$REPO/scripts/pipeline.sh" ] || { echo "FATAL: submit from the repository root" >&2; exit 1; }

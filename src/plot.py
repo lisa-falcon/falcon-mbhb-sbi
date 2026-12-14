@@ -3,6 +3,7 @@
     python src/plot.py falcon  --run-dir RUNDIR [--truth z_true.npy]          # falcon corners, any number of sources
     python src/plot.py compare --run-dir RUNDIR [--gibbs-dir DIR | --refine-dir DIR] [--recon recon.npz] [--ns samples]
                                [--out PNG]
+    python src/plot.py report  --runs OUTPUT_BASE [--out report.pdf]          # all injection runs in one PDF
 
 * ``falcon``: corner plots of falcon's posterior draws (SSB, phi0/psi dropped, t_c in hours) per source and, for N
   sources, a cross-source corner (log10 Mc, log10 DL, t_c of every source); summary.txt. -> <run dir>/plots/
@@ -13,7 +14,12 @@
   last. Quantiles from reconstruction.py. -> <run dir>/compare_<N>src.png
   One source (Radler, an injection; final figure of the paper's Radler layout): SBI (sky blue) and the final NIS
   posterior of refine.py ("SBI + NIS", orange dashed, weighted) with the NIS ESS; the waveform panels show 3 h before
-  to 20 min after the true t_c [h] and 40 min before to 15 min after [min]. -> <run dir>/compare_1src.png
+  to 20 min after the true t_c [h] and 40 min before to 15 min after [min]. An injection (meta.json next to the
+  observation) shows the whole day and 3 h before to 20 min after t_c instead, and gets a title with its index and
+  optimal SNR (total, A, E). -> <run dir>/compare_1src.png
+* ``report`` (injection campaign): the latest finished run of every injection in OUTPUT_BASE -> one PDF: a summary page
+  (NIS ESS against SNR, ESS classes), the table of index, SNR, ESS, k-hat and selected flow, then the
+  compare_1src.png of every injection. -> OUTPUT_BASE/report.pdf, report.csv
 * ``single_source_corner`` (called by refine.py): quick diagnostic corner of the final NIS over falcon's draws.
 
 NS samples (--ns, optional, comma-separated files are concatenated): .npz with one array per parameter (log10_Mc_1,
@@ -337,11 +343,15 @@ def compare_figure(run_dir, gibbs_dir=None, recon=None, ns=None, ns_recon=None, 
     t_h = (time_axis() - C.TC_ABS) / HOUR
     tcs_h = [truth[11 * k + 5] * YEAR / HOUR for k in range(n)]
     windows = None
-    if n == 1:                                                  # the paper's Radler windows, around the true t_c
+    meta = injection_meta(run) if n == 1 else None
+    if n == 1:                                                  # around the true t_c
         t_h, tcs_h = t_h - tcs_h[0], [0.0]
-        windows = (((-3.0, 1 / 3), 1.0, r"$t - t_c\ [\mathrm{h}]$",
-                    r"$-3\,\mathrm{h}$ to $+20\,\mathrm{min}$"),
-                   ((-40 / 60, 15 / 60), 60.0, r"$t - t_c\ [\mathrm{min}]$", r"$-40$ to $+15\,\mathrm{min}$"))
+        three_h = ((-3.0, 1 / 3), 1.0, r"$t - t_c\ [\mathrm{h}]$", r"$-3\,\mathrm{h}$ to $+20\,\mathrm{min}$")
+        if meta:                                                # injections: the whole day, -3 h to +20 min
+            windows = (((t_h.min(), t_h.max()), 1.0, r"$t - t_c\ [\mathrm{h}]$", "one-day segment"), three_h)
+        else:                                                   # Radler: the paper's windows
+            windows = (three_h, ((-40 / 60, 15 / 60), 60.0, r"$t - t_c\ [\mathrm{min}]$",
+                                 r"$-40$ to $+15\,\mathrm{min}$"))
     rpath = Path(recon or run.dir / "recon.npz")
     err, sbi_med = {}, None
     if rpath.is_file():
@@ -370,6 +380,13 @@ def compare_figure(run_dir, gibbs_dir=None, recon=None, ns=None, ns_recon=None, 
     txt = "%d overlapping sources" % n if n > 1 else ""
     if nis_ess is not None:
         txt = r"SBI + NIS ESS $= %.2f\%%$" % nis_ess
+    if meta:                                                    # injections: title in the empty upper corner triangle
+        import simulator
+        sc = simulator.pipeline(run.signal_padding).exponent_scale
+        snr_ch = [np.sqrt(sc * np.sum(sig[0][c] ** 2)) for c in range(2)]
+        fig.text(left + 1.3 * size, bottom + D * size - 0.01,
+                 "Injection %03d\n" % meta["index"] + r"SNR $= %.0f$ \quad (A: $%.0f$, E: $%.0f$)"
+                 % (meta["snr"], snr_ch[0], snr_ch[1]), fontsize=18, va="top", ha="left", linespacing=1.6)
     if gres:                                                    # per-source MCMC ESS = 1 / max tau of its parameters
         txt += "\n" + "MCMC ESS (of %s samples):" % f"{gres['n_post_samples']:,}"
         for k in range(n):                                      # tau is null (NaN) for a parameter that never moved
@@ -383,6 +400,107 @@ def compare_figure(run_dir, gibbs_dir=None, recon=None, ns=None, ns_recon=None, 
     fig.savefig(dest, dpi=150)
     plt.close(fig)
     print(f"wrote {dest}")
+    return dest
+
+
+def injection_meta(run):
+    """meta.json of an injection run (index, snr, ...), from the folder of its observation; None otherwise."""
+    import json
+    path = run.observed_path.parent / "meta.json"
+    return json.loads(path.read_text()) if path.is_file() else None
+
+
+def injection_runs(runs_dir) -> list:
+    """The latest finished run (compare_1src.png and refine/summary.json) of every injection under runs_dir, sorted
+    by index: dicts with index, snr, ess_pct, ess, khat, max_weight, selected, run, figure."""
+    import json
+    from run import Run
+    latest = {}
+    for d in sorted(p for p in Path(runs_dir).iterdir() if p.is_dir()):   # names start with yymmdd-HHMMSS
+        fig, summ = d / "compare_1src.png", d / "refine" / "summary.json"
+        if not (fig.is_file() and summ.is_file()):
+            continue
+        try:
+            meta = injection_meta(Run(d))
+        except (FileNotFoundError, KeyError):
+            continue
+        if not meta:
+            continue
+        s = json.loads(summ.read_text())
+        dg = s["diagnostics"]
+        latest[int(meta["index"])] = dict(index=int(meta["index"]), snr=float(meta["snr"]),
+                                          ess_pct=100.0 * float(dg["efficiency"]), ess=float(dg["ess"]),
+                                          khat=dg.get("khat"), max_weight=float(dg["max_weight"]),
+                                          selected=s["final_selection"]["selected"], run=d.name, figure=str(fig))
+    return [latest[i] for i in sorted(latest)]
+
+
+def injection_report(runs_dir, out=None) -> Path:
+    """report.pdf (+ report.csv) of all injection runs under runs_dir; written atomically (array tasks may call it
+    at the same time)."""
+    import csv
+    import os
+    from matplotlib.backends.backend_pdf import PdfPages
+    rows = injection_runs(runs_dir)
+    if not rows:
+        raise SystemExit(f"{runs_dir}: no finished injection runs (compare_1src.png + refine/summary.json)")
+    dest = Path(out or Path(runs_dir) / "report.pdf")
+    tmp = dest.with_name(f".{dest.name}.{os.getpid()}.tmp")
+    paper_style()
+    plt.rcParams["text.usetex"] = False                         # plain text: run names, %, <, >= in the tables
+    snr = np.array([r["snr"] for r in rows])
+    ess = np.array([r["ess_pct"] for r in rows])
+    with PdfPages(tmp) as pdf:
+        # summary page: ESS against SNR, ESS classes
+        fig = plt.figure(figsize=(11.0, 8.5))
+        fig.text(0.06, 0.94, "Injections: SBI + NIS", fontsize=16, va="top")
+        classes = [("< 1 %", ess < 1), ("1 - 5 %", (ess >= 1) & (ess < 5)), ("5 - 20 %", (ess >= 5) & (ess < 20)),
+                   (">= 20 %", ess >= 20)]
+        fig.text(0.06, 0.88, "%d injections   NIS ESS (of 5000 draws): median %.2f %%, mean %.2f %%\n%s"
+                 % (len(rows), np.median(ess), ess.mean(),
+                    "   ".join("%s: %d" % (lab, m.sum()) for lab, m in classes)), fontsize=11, va="top",
+                 linespacing=1.6)
+        ax = fig.add_axes([0.09, 0.1, 0.85, 0.66])
+        ax.scatter(snr, ess, s=22, marker="o", color=C_POST, edgecolor="k", linewidth=0.4, zorder=3)
+        for r in rows:
+            ax.annotate("%03d" % r["index"], (r["snr"], r["ess_pct"]), xytext=(3, 3), textcoords="offset points",
+                        fontsize=8, color="0.3")
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.set_xlabel("optimal SNR", fontsize=12)
+        ax.set_ylabel("SBI + NIS ESS [%]", fontsize=12)
+        ax.tick_params(labelsize=10)
+        ax.grid(alpha=0.3, which="both", lw=0.4)
+        pdf.savefig(fig)
+        plt.close(fig)
+        # table pages
+        per = 45
+        head = "%-5s %9s %9s %9s %7s %9s   %s" % ("inj", "SNR", "ESS %", "ESS", "k-hat", "flow", "run")
+        for start in range(0, len(rows), per):
+            fig = plt.figure(figsize=(11.0, 8.5))
+            lines = [head] + ["%-5s %9.1f %9.2f %9.1f %7s %9s   %s" % (
+                "%03d" % r["index"], r["snr"], r["ess_pct"], r["ess"],
+                "-" if r["khat"] is None else "%.2f" % r["khat"], r["selected"], r["run"])
+                for r in rows[start:start + per]]
+            fig.text(0.04, 0.96, "\n".join(lines), family="monospace", fontsize=9, va="top", linespacing=1.35)
+            pdf.savefig(fig)
+            plt.close(fig)
+        # one page per injection: its final figure
+        for r in rows:
+            img = plt.imread(r["figure"])
+            h, w = img.shape[:2]
+            fig = plt.figure(figsize=(w / 150.0, h / 150.0), dpi=150)
+            fig.figimage(img, 0, 0)
+            pdf.savefig(fig, dpi=150)
+            plt.close(fig)
+    os.replace(tmp, dest)
+    csv_tmp = dest.with_name(f".{dest.stem}.{os.getpid()}.csv.tmp")
+    with open(csv_tmp, "w", newline="") as f:
+        wr = csv.DictWriter(f, fieldnames=[k for k in rows[0] if k != "figure"], extrasaction="ignore")
+        wr.writeheader()
+        wr.writerows(rows)
+    os.replace(csv_tmp, dest.with_suffix(".csv"))
+    print(f"wrote {dest} ({len(rows)} injections) and {dest.with_suffix('.csv')}")
     return dest
 
 
@@ -402,9 +520,14 @@ def main(argv=None):
     c.add_argument("--ns", default=None, help="nested-sampling samples (optional)")
     c.add_argument("--ns-recon", default=None, help="NS waveform quantiles .npz ('bands', 5/50/95%%)")
     c.add_argument("--out", default=None, help="default <run dir>/compare_<N>src.png")
+    r = sub.add_parser("report", help="one PDF of all injection runs: ESS against SNR, table, every final figure")
+    r.add_argument("--runs", required=True, help="the folder of the injection runs (OUTPUT_BASE)")
+    r.add_argument("--out", default=None, help="default <runs>/report.pdf")
     a = ap.parse_args(argv)
     if a.what == "falcon":
         falcon_corners(a.run_dir, a.truth, a.out)
+    elif a.what == "report":
+        injection_report(a.runs, a.out)
     else:
         compare_figure(a.run_dir, a.gibbs_dir, a.recon, a.ns, a.ns_recon, a.out, a.refine_dir)
 

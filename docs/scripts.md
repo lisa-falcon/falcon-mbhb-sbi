@@ -71,7 +71,9 @@ it runs the same way under Slurm (`sbatch`) and on a workstation (`bash`).
    - **One source:**
      - `src/refine.py` -> `<run>/refine/`;
      - `src/reconstruction.py --refine-dir <run>/refine` -> `<run>/recon.npz` (same time limit and retry as below);
-     - `src/plot.py compare --refine-dir <run>/refine` -> `<run>/compare_1src.png`.
+     - `src/plot.py compare --refine-dir <run>/refine` -> `<run>/compare_1src.png`;
+     - injections only (a `meta.json` next to the observation; not with `SMOKE=1`): `src/plot.py report --runs
+       $OUTPUT_BASE` -> `$OUTPUT_BASE/report.pdf`, `report.csv`; its failure is only a warning.
 
      The last two are skipped with a warning when the observation has no `components.npz`; their failure is only
      a warning, since the refinement results are complete.

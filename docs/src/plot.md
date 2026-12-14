@@ -9,6 +9,8 @@ All figures of the pipelines. It has two command-line modes and one function tha
   sampling (NS), with the per-source MCMC ESS. For one source (Radler, an injection) it shows SBI against the final
   NIS posterior ("SBI + NIS") with the NIS ESS, in the layout of the paper's Radler figure. The posterior waveform
   reconstruction from [`reconstruction.py`](reconstruction.md) sits in the upper right.
+- `report`: the injection campaign in one PDF (stage 5 of the injection pipeline): the latest finished run of
+  every injection under `--runs`, ESS against SNR, a table, and every `compare_1src.png`.
 - `single_source_corner`: a quick NIS-vs-SBI diagnostic corner, called by [`refine.py`](refine.md).
 
 The module imports [`coordinates.py`](coordinates.md) and [`report.py`](report.md) at the top. It imports
@@ -22,7 +24,13 @@ package lazily. It forces the non-interactive `Agg` backend at import time. The 
 python src/plot.py falcon  --run-dir RUNDIR [--truth z_true.npy] [--out DIR]
 python src/plot.py compare --run-dir RUNDIR [--gibbs-dir DIR | --refine-dir DIR] [--recon recon.npz] [--ns FILES]
                            [--ns-recon FILE] [--out PNG]
+python src/plot.py report  --runs OUTPUT_BASE [--out PDF]
 ```
+
+`report`: `--runs` is the folder of the injection runs (required); `--out` defaults to `<runs>/report.pdf`, and
+`report.csv` is written next to it. A run counts when it has `compare_1src.png`, `refine/summary.json` and a
+`meta.json` next to its observation; of several runs of one injection the latest (by folder name) is used. Both files
+are written atomically, since array tasks may build the report at the same time.
 
 `falcon`:
 
@@ -56,6 +64,8 @@ How `scripts/pipeline.sh` calls it:
 "$PY" -B src/plot.py compare --run-dir "$RUNDIR" --refine-dir "$RDIR" --recon "$RECON" --out "$FIG" ${COMPARE_ARGS:-}
 #   stage 4; failure = warning (the refinement results are complete). FIG=$RUNDIR/compare_1src.png,
 #   SMOKE=1: compare_1src_smoke.png with refine_smoke/ and recon_smoke.npz
+"$PY" -B src/plot.py report --runs "$OUTPUT_BASE"
+#   injections only, stage 5; failure = warning
 ```
 
 `refine.py` also calls `single_source_corner` directly (its diagnostic `corner_nis_vs_sbi.png`).
@@ -124,7 +134,10 @@ The figure contains:
     (`noise.std(axis=-1)` of `components.npz`);
   - vertical dashed lines at the true merger times. The time axis is t - 24 960 000 s (= `TC_ABS`) in hours.
   - one source: the two time ranges are those of the paper's Radler figure, from 3 h before to 20 min after the
-    true t_c (axis t - t_c in hours) and from 40 min before to 15 min after it (axis t - t_c in minutes).
+    true t_c (axis t - t_c in hours) and from 40 min before to 15 min after it (axis t - t_c in minutes). An
+    injection (a `meta.json` next to the observation) shows the whole day and 3 h before to 20 min after t_c instead
+    (both in hours), and gets a title in the empty upper triangle of the corner: its index and optimal SNR, total
+    and per channel (A, E; from `components.npz` and `exponent_scale`).
 - **Legend and text**:
   - the method legend;
   - "N overlapping sources" (N > 1), or for one source "SBI + NIS ESS = x %", the Kish ESS of the NIS weights

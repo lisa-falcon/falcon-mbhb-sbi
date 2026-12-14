@@ -6,7 +6,9 @@ single-source prior (`--injections N`), and the N-source overlapping observation
 `data/` are the `observed:` files of the configs (and, for injections, `OBSERVED` / `NOISE_SEED` of
 `submit_injections.sbatch`); the truths are read by the post-training stages. It imports
 [`coordinates.py`](coordinates.md) (as `C`) at module level and [`simulator.py`](simulator.md) inside the build
-functions. `tests/test_data.py` rebuilds the committed observations and compares them bit for bit. The data layout
+functions. `tests/test_data.py` rebuilds the committed Radler and multi-source observations and compares them bit for bit;
+the shipped `data/injections/` are the paper's injections, which `--injections N` does not regenerate (it draws a
+new population from the prior). The data layout
 and the parameter derivations are described in [../data.md](../data.md).
 
 ## Usage

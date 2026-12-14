@@ -9,6 +9,7 @@
 #   2. refinement + NIS    src/refine.py             -> <run>/refine/ (summary.txt, nis_weights.npz, corner_nis_vs_sbi.png)
 #   3. waveforms           src/reconstruction.py     -> <run>/recon.npz (SBI and SBI + NIS; needs components.npz)
 #   4. final figure        src/plot.py compare       -> <run>/compare_1src.png
+#   5. injections only     src/plot.py report        -> OUTPUT_BASE/report.pdf (all finished injection runs)
 #   N sources (config_2src.yml, config_3src.yml):
 #   2. falcon corners      src/plot.py falcon        -> <run>/plots/
 #   3. Gibbs (i-SIR)       src/gibbs.py              -> <run>/gibbs/ (summary.txt, draws.npz, MCMC ESS)
@@ -205,6 +206,11 @@ if [ "$NSRC" = "1" ]; then
     # shellcheck disable=SC2086
     "$PY" -B src/plot.py compare --run-dir "$RUNDIR" --refine-dir "$RDIR" --recon "$RECON" --out "$FIG" ${COMPARE_ARGS:-} \
         || echo "WARNING: final figure failed; the refinement results are complete: $RDIR" >&2
+    # ---- 5. injections: the campaign report over every finished injection run in OUTPUT_BASE ---------------------
+    if [ "$SMOKE" != "1" ] && [ -n "${obs:-}" ] && [ -f "$(dirname "$obs")/meta.json" ]; then
+        echo "[$(stamp)] stage 5: injection report (src/plot.py report) -> $OUTPUT_BASE/report.pdf"
+        "$PY" -B src/plot.py report --runs "$OUTPUT_BASE" || echo "WARNING: injection report failed" >&2
+    fi
     echo "[$(stamp)] done: $RDIR/summary.txt, $FIG"
     exit 0
 fi

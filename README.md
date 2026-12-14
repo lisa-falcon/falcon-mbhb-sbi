@@ -54,34 +54,15 @@ conda create -n falcon-mbhb-sbi python=3.11 -y && conda activate falcon-mbhb-sbi
 cd ~/falcon-mbhb-sbi-ev
 pip install -r ~/falcon-mbhb-sbi/requirements.txt                                 # ~2 min
 pip install --no-deps -e ./falcon -e ./fuge -e ./GW_response -e ./blackjax-mbhb
-pip install "jax[cuda12]==0.10.2" nvidia-cudnn-cu12==9.8.0.87                     # JAX's GPU plugin, last
-cd ~/falcon-mbhb-sbi && python scripts/preflight.py      # must end with "torch + JAX GPU computation: OK"
+pip install "jax[cuda12]==0.10.2" nvidia-cudnn-cu12==9.8.0.87                     # last; its cuDNN "ERROR" is expected
+cd ~/falcon-mbhb-sbi && python scripts/preflight.py      # on a GPU machine; must end with "torch + JAX GPU computation: OK"
 ```
 
-The last pip command prints `ERROR: ... torch 2.5.1 requires nvidia-cudnn-cu12==9.1.0.70, but you have
-nvidia-cudnn-cu12 9.8.0.87 which is incompatible`. That is expected and harmless (`pip check` says the same):
-cuDNN 9.8 is backward compatible with 9.1, and `preflight.py` checks that torch and JAX both compute on the GPU.
+On a cluster without a GPU on the login node (Snellius), run the check on a GPU node:
 
-Why the pins and the order matter:
-
-- **rippleGW 0.2.1.** `blackjax-mbhb` imports `ripplegw.waveforms.IMRPhenomD`. rippleGW 0.3 and later moved it into
-  `ripplegw.waveforms.cbc`, so with a newer rippleGW every test that loads the simulator fails with
-  `ImportError: cannot import name 'IMRPhenomD' from 'ripplegw.waveforms'`.
-- **torch 2.5.1 (CUDA 12).** An unpinned `torch` resolves to a CUDA 13 build, which needs NVIDIA driver >= 580.
-  On an older driver, `torch.cuda.is_available()` is False and falcon cannot train on the GPU.
-- **JAX's GPU plugin last.** torch 2.5.1 declares cuDNN == 9.1, while JAX 0.10's CUDA plugin declares
-  cuDNN >= 9.8. pip cannot resolve both in one command, and when it tries, it either fails or picks the CUDA 13
-  torch. Hence:
-  - `requirements.txt` holds JAX without the plugin;
-  - the four repositories are installed with `--no-deps`, because blackjax-mbhb declares `jax[cuda12]`; their
-    dependencies are all in `requirements.txt`;
-  - the plugin and cuDNN 9.8 come in the last command, which does not touch torch.
-- **No later `pip install`.** Any later `pip install` whose resolution includes torch "repairs" the cuDNN conflict by
-  upgrading torch to the CUDA 13 build. After any later pip install in this environment, run
-  `python scripts/preflight.py` again. If torch is no longer 2.5.1, the simplest fix is a new environment.
-
-lisabeta is not needed. Its LISA-frame <-> SSB conversion is ported into `coordinates.py` and gives bit-identical
-results. When lisabeta is installed, `tests/test_coordinates.py` compares the two.
+```bash
+srun --partition=gpu_h100 --ntasks=1 --gpus=1 --cpus-per-task=4 --time=00:10:00 python scripts/preflight.py
+```
 
 Libraries the code imports, with the tested versions (all pins: `requirements.txt`):
 
@@ -100,8 +81,15 @@ Libraries the code imports, with the tested versions (all pins: `requirements.tx
 
 ```bash
 cd ~/falcon-mbhb-sbi
-python -m pytest tests -q                                   # CPU, ~1 min; expected: 39 passed, 1 skipped (no lisabeta)
-FALCON_PREFLIGHT_ONLY=1 bash submit_radler.sbatch           # the same GPU check through the pipeline script
+python -m pytest tests -q                                   # CPU, ~2 min; expected: 43 passed, 2 skipped (no lisabeta, no LDC file)
+FALCON_PREFLIGHT_ONLY=1 bash submit_radler.sbatch           # local GPU: the same GPU check through the pipeline script
+```
+
+On Slurm (Snellius), submit the pipeline check as a short job; its log `output/slurm/radler_<jobid>.out` ends in
+"preflight passed.":
+
+```bash
+export FALCON_PREFLIGHT_ONLY=1; sbatch --export=ALL --time=00:15:00 submit_radler.sbatch; unset FALCON_PREFLIGHT_ONLY
 ```
 
 `scripts/pipeline.sh` puts `FALCON_SRC` (default `~/falcon-mbhb-sbi-ev/falcon/src`) first on `PYTHONPATH`, and uses
@@ -126,7 +114,7 @@ wget https://lisa-ldc.in2p3.fr/media/uploads/LDC1-1_MBHB_v2_FD.hdf5 -P data/
 wget https://lisa-ldc.in2p3.fr/media/uploads/LDC1-1_MBHB_v2_FD_noiseless.hdf5 -P data/   # Radler's components.npz
 python src/data.py --radler --injections 100 --sources 2      # existing files are kept; see docs/data.md
 python src/data.py --sources 3
-python -m pytest tests/test_data.py                           # the shipped files are reproduced bit for bit
+python -m pytest tests/test_data.py                           # Radler and multi-source files reproduced bit for bit
 ```
 
 ### Option A: on a cluster with Slurm (Snellius, H100), with `sbatch`
@@ -134,7 +122,7 @@ python -m pytest tests/test_data.py                           # the shipped file
 ```bash
 # 1. Radler: falcon (4 h) -> refinement + NIS -> figure   -> output/<run>/compare_1src.png, refine/summary.txt
 sbatch submit_radler.sbatch
-# 2. injections: one Slurm array task per injection        -> <run>/compare_1src.png, refine/ per injection
+# 2. injections: one Slurm array task per injection        -> <run>/compare_1src.png per injection, report.pdf
 sbatch submit_injections.sbatch                 # all 100; or only some: sbatch --array=13,80 submit_injections.sbatch
 # 3. two sources: falcon -> Gibbs -> waveforms -> figure  -> output/<run>/compare_2src.png
 sbatch submit_2src.sbatch
@@ -205,7 +193,8 @@ The tests run on the CPU, so a training job on the GPU does not disturb them. Th
 - the frame and layout conversions;
 - the priors;
 - the config derivation for all three configs;
-- the bit-for-bit reproduction of every observation in `data/` (the Radler one only when the LDC file is present);
+- the bit-for-bit reproduction of the Radler (only when the LDC file is present) and multi-source observations in
+  `data/`, and the format of the injections;
 - the noise normalisation of the simulator, and the rippleGW import order;
 - the likelihood: the basis decomposition against direct simulation, the angle grid, and the multi-source
   importance sampling against full enumeration.
