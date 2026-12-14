@@ -68,7 +68,13 @@ it runs the same way under Slurm (`sbatch`) and on a workstation (`bash`).
 8. **Truth.** `TRUTH`, or else the `z_true*.npy` next to the observation named in `config_frozen.yml`. It is only
    used for the plots and the quantiles in the summaries.
 9. **After training.**
-   - **One source:** `src/refine.py` -> `<run>/refine/`.
+   - **One source:**
+     - `src/refine.py` -> `<run>/refine/`;
+     - `src/reconstruction.py --refine-dir <run>/refine` -> `<run>/recon.npz` (same time limit and retry as below);
+     - `src/plot.py compare --refine-dir <run>/refine` -> `<run>/compare_1src.png`.
+
+     The last two are skipped with a warning when the observation has no `components.npz`; their failure is only
+     a warning, since the refinement results are complete.
    - **N sources:**
      - `src/plot.py falcon` -> `<run>/plots/`;
      - `src/gibbs.py` -> `<run>/gibbs/`;

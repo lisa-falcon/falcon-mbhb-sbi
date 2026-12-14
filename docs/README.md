@@ -20,5 +20,5 @@ Pages of [`src/`](src/), in pipeline order:
 | stage 0 | `config.py` | [src/config.md](src/config.md) |
 | after training | `run.py`, `flows.py`, `likelihood.py`, `report.py` | [src/run.md](src/run.md), [src/flows.md](src/flows.md), [src/likelihood.md](src/likelihood.md), [src/report.md](src/report.md) |
 | one source | `refine.py` | [src/refine.md](src/refine.md) |
-| N sources | `gibbs.py`, `reconstruction.py` | [src/gibbs.md](src/gibbs.md), [src/reconstruction.md](src/reconstruction.md) |
+| after training | `gibbs.py`, `reconstruction.py` | [src/gibbs.md](src/gibbs.md), [src/reconstruction.md](src/reconstruction.md) |
 | figures | `plot.py`, `mystyle.mplstyle` | [src/plot.md](src/plot.md) |

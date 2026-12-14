@@ -1,13 +1,16 @@
-"""Posterior waveform reconstruction of a multi-source run (input of the comparison figure, plot.py).
+"""Posterior waveform reconstruction of a run (input of the comparison figure, plot.py compare).
 
-    python src/reconstruction.py --run-dir RUNDIR [--gibbs-dir DIR] [--methods sbi,gibbs] [--n 500]
+    python src/reconstruction.py --run-dir RUNDIR [--methods ...] [--n 500]
+        multi-source: --methods sbi,gibbs (default) [--gibbs-dir DIR, default <run dir>/gibbs]
+        one source:   --methods sbi,nis   (default) [--refine-dir DIR, default <run dir>/refine]
 
-For n posterior draws per method (sbi: the first n falcon draws; gibbs: the Gibbs chain states, thinned to n) the
-whitened total signal h = sum_k h_k(theta_k) is simulated with the likelihood's basis waveforms. Each source's
+For n posterior draws per method the whitened total signal h = sum_k h_k(theta_k) is simulated with the likelihood's
+basis waveforms. The draws: sbi, the first n falcon draws; gibbs, the Gibbs chain states thinned to n; nis, n draws
+of the final NIS (<refine dir>/nis_weights.npz) resampled according to their weights (seed --seed). Each source's
 (phi0, psi), marginalised in the posterior, is drawn from its grid conditional given the data and the other sources'
-signals: one sequential pass (source k given the sources before it), then --sweeps Gibbs sweeps over the angle pairs.
-Writes <run dir>/recon.npz with the 5/50/95% pointwise quantiles of h ('<method>_h_q') and of h - h_inj
-('<method>_err_q'; h_inj = the injected clean signals of the data set's components.npz).
+signals: one sequential pass (source k given the sources before it), then --sweeps Gibbs sweeps over the angle pairs
+(none for one source). Writes <run dir>/recon.npz with the 5/50/95% pointwise quantiles of h ('<method>_h_q') and of
+h - h_inj ('<method>_err_q'; h_inj = the injected clean signals of the data set's components.npz, see data.py).
 """
 from __future__ import annotations
 
@@ -19,6 +22,7 @@ import numpy as np
 import torch
 
 import coordinates as C
+import report as R
 from likelihood import MarginalLogL
 from report import log
 from run import DEV, Run
@@ -38,14 +42,30 @@ def angle_gibbs(L, Ws, xo, sweeps):
     return sum(Hs)
 
 
-def reconstruct(run_dir, gibbs_dir=None, methods=("sbi", "gibbs"), n=500, grid=1440, sweeps=3, batch=50,
-                seed=20261209, out=None):
+def nis_draws(refine_dir, n, seed):
+    """n draws of the final NIS (refine.py's nis_weights.npz), resampled according to the weights: (n, 11) SSB."""
+    f = Path(refine_dir) / "nis_weights.npz"
+    if not f.is_file():
+        return None
+    d = np.load(f, allow_pickle=False)
+    w = R.normalized(d["logw"])
+    if not w.sum() > 0:
+        return None
+    idx = np.random.default_rng(seed).choice(len(w), n, p=w)
+    return C.full_rows(np.asarray(d["samples"], float)[idx])
+
+
+def reconstruct(run_dir, gibbs_dir=None, methods=None, n=500, grid=1440, sweeps=3, batch=50,
+                seed=20261209, out=None, refine_dir=None):
     run = Run(run_dir)
     scen = run.scenario()
     if scen is None:
-        raise SystemExit(f"{run.dir}: no components.npz next to the observation (needed for h_inj)")
+        raise SystemExit(f"{run.dir}: no components.npz next to the observation (needed for h_inj; "
+                         "python src/data.py builds it)")
     sig, noise, _ = scen
     N, T = run.n_sources, sig.shape[-1]
+    methods = methods or (("sbi", "nis") if N == 1 else ("sbi", "gibbs"))
+    sweeps = sweeps if N > 1 else 0
     L = MarginalLogL(run.x_obs, 1, grid=grid, seed=seed, device=DEV, signal_padding=run.signal_padding)
     xo = torch.as_tensor(L.x, device=DEV)
     h_inj = sig.sum(0)
@@ -55,6 +75,14 @@ def reconstruct(run_dir, gibbs_dir=None, methods=("sbi", "gibbs"), n=500, grid=1
     for m in methods:
         if m == "sbi":
             draws[m] = run.falcon_draws()[:n]
+        elif m == "nis":
+            if N != 1:
+                raise SystemExit("--methods nis is for single-source runs (refine.py)")
+            zn = nis_draws(refine_dir or run.dir / "refine", n, seed)
+            if zn is None:
+                log(f"skip nis: no usable {Path(refine_dir or run.dir / 'refine') / 'nis_weights.npz'}")
+                continue
+            draws[m] = zn
         elif m == "gibbs":
             f = Path(gibbs_dir or run.dir / "gibbs") / "draws.npz"
             if not f.is_file():
@@ -63,7 +91,7 @@ def reconstruct(run_dir, gibbs_dir=None, methods=("sbi", "gibbs"), n=500, grid=1
             zg = np.asarray(np.load(f)["z_ssb"], float)
             draws[m] = zg[np.linspace(0, len(zg) - 1, n).round().astype(int)]
         else:
-            raise SystemExit(f"unknown method {m!r} (sbi, gibbs)")
+            raise SystemExit(f"unknown method {m!r} (sbi, gibbs, nis)")
     res = dict(quantiles=np.array([5, 50, 95]), n_draws=n, angle_grid=grid, sweeps=sweeps, seed=seed,
                methods=np.array(list(draws)), noise_std=noise.std(axis=-1))
     for m, Z in draws.items():
@@ -88,7 +116,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--gibbs-dir", default=None, help="default <run dir>/gibbs")
-    ap.add_argument("--methods", default="sbi,gibbs")
+    ap.add_argument("--refine-dir", default=None, help="one source: default <run dir>/refine")
+    ap.add_argument("--methods", default=None, help="default sbi,gibbs (N sources) or sbi,nis (one source)")
     ap.add_argument("--n", type=int, default=500)
     ap.add_argument("--grid", type=int, default=1440)
     ap.add_argument("--sweeps", type=int, default=3)
@@ -96,7 +125,8 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, default=20261209)
     ap.add_argument("--out", default=None, help="default <run dir>/recon.npz")
     a = ap.parse_args(argv)
-    reconstruct(a.run_dir, a.gibbs_dir, a.methods.split(","), a.n, a.grid, a.sweeps, a.batch, a.seed, a.out)
+    reconstruct(a.run_dir, a.gibbs_dir, a.methods.split(",") if a.methods else None, a.n, a.grid, a.sweeps, a.batch,
+                a.seed, a.out, a.refine_dir)
 
 
 if __name__ == "__main__":

@@ -112,20 +112,29 @@ FALCON_PREFLIGHT_ONLY=1 bash submit_radler.sbatch           # the same GPU check
 
 Run everything from the repository root. Details are in [docs/pipelines.md](docs/pipelines.md).
 
-### Step 0: the data (CPU, both set-ups)
+### Step 0: the data (nothing to do)
+
+All data sets ship with the repository in `data/`: Radler, the 100 injections, the two- and three-source data, each
+with `x_obs`, `z_true` and `components.npz` (the clean signals and the noise, used by the waveform-reconstruction
+panels of the final figures). The pipelines run from these files; **downloading the LDC data is not needed**.
+
+Optional, only to rebuild the data from scratch or check the shipped files (CPU, a few minutes):
 
 ```bash
+# Radler needs the two LDC files (235 + 134 MB, not in git); the injections and the multi-source data need nothing
 wget https://lisa-ldc.in2p3.fr/media/uploads/LDC1-1_MBHB_v2_FD.hdf5 -P data/
-python src/data.py --radler --injections 100 --sources 2      # skipped when present; see docs/data.md
+wget https://lisa-ldc.in2p3.fr/media/uploads/LDC1-1_MBHB_v2_FD_noiseless.hdf5 -P data/   # Radler's components.npz
+python src/data.py --radler --injections 100 --sources 2      # existing files are kept; see docs/data.md
 python src/data.py --sources 3
+python -m pytest tests/test_data.py                           # the shipped files are reproduced bit for bit
 ```
 
 ### Option A: on a cluster with Slurm (Snellius, H100), with `sbatch`
 
 ```bash
-# 1. Radler: falcon (4 h) -> refinement + NIS             -> output/<run>/refine/summary.txt, corner_nis_vs_sbi.png
+# 1. Radler: falcon (4 h) -> refinement + NIS -> figure   -> output/<run>/compare_1src.png, refine/summary.txt
 sbatch submit_radler.sbatch
-# 2. injections: one Slurm array task per injection        -> <run>/refine/ per injection
+# 2. injections: one Slurm array task per injection        -> <run>/compare_1src.png, refine/ per injection
 sbatch submit_injections.sbatch                 # all 100; or only some: sbatch --array=13,80 submit_injections.sbatch
 # 3. two sources: falcon -> Gibbs -> waveforms -> figure  -> output/<run>/compare_2src.png
 sbatch submit_2src.sbatch

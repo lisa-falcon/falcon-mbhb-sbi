@@ -41,6 +41,23 @@ def test_population_matches_injections():
         assert all(meta[k] == seeds[i][k] for k in data.SEED_KEYS)
 
 
+@pytest.mark.parametrize("obs", ["radler/x_obs_ours_1d.npy", "injections/injection_013/x_obs.npy",
+                                 "two_source_ovl/x_obs.npy", "three_source_ovl/x_obs.npy"])
+def test_components_add_up(obs):
+    """components.npz (h_inj of the reconstruction figure): sum of the signals + noise = the observation."""
+    path = REPO / "data" / obs
+    comp = path.parent / "components.npz"
+    if not comp.exists():
+        pytest.skip(f"no {comp.relative_to(REPO)} (python src/data.py; Radler needs {data.LDC_NOISELESS})")
+    x = np.load(path).reshape(2, -1).astype(np.float64)
+    with np.load(comp) as c:
+        s, noise, z = c["s"].astype(np.float64), c["noise"].astype(np.float64), c["z_true"]
+    assert s.ndim == 3 and s.shape[1:] == x.shape
+    assert np.abs(s.sum(0) + noise - x).max() < 1e-4 * np.abs(x).max()
+    truth = path.parent / ("z_true_1d.npy" if "radler" in obs else "z_true.npy")
+    assert np.allclose(z, np.load(truth).reshape(-1))
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("n,name", [(2, "two_source_ovl"), (3, "three_source_ovl")])
 def test_sources_reproduced(tmp_path, n, name):
@@ -57,6 +74,9 @@ def test_injection_reproduced(tmp_path):
     data.make_injections(8, out=tmp_path)            # chunk 4: injection 5 is in the second chunk
     for f in ("x_obs.npy", "z_true.npy"):
         assert np.array_equal(np.load(tmp_path / "injection_005" / f), np.load(folder / f)), f
+    if (folder / "components.npz").exists():
+        with np.load(tmp_path / "injection_005/components.npz") as a, np.load(folder / "components.npz") as b:
+            assert all(np.array_equal(a[k], b[k]) for k in ("s", "noise", "z_true"))
 
 
 @pytest.mark.slow
@@ -66,3 +86,6 @@ def test_radler_reproduced(tmp_path):
     data.make_radler(out=tmp_path)
     assert np.array_equal(np.load(tmp_path / "x_obs_ours_1d.npy"), np.load(REPO / "data/radler/x_obs_ours_1d.npy"))
     assert np.array_equal(np.load(tmp_path / "z_true_1d.npy"), np.load(REPO / "data/radler/z_true_1d.npy"))
+    if data.find_ldc_file(data.LDC_NOISELESS) is not None and (REPO / "data/radler/components.npz").exists():
+        with np.load(tmp_path / "components.npz") as a, np.load(REPO / "data/radler/components.npz") as b:
+            assert all(np.array_equal(a[k], b[k]) for k in ("s", "noise", "z_true"))

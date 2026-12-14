@@ -14,7 +14,7 @@
 #SBATCH --error=output/slurm/inj_%A_%a.out
 #
 # The injection campaign: one injection per GPU as a Slurm array, the array index is the injection number (task 13
-# runs data/injections/injection_013). Each task: falcon training (4 h) -> refinement + NIS -> corner plot, with the
+# runs data/injections/injection_013). Each task: falcon training (4 h) -> refinement + NIS -> final figure, with the
 # Radler config (config_1src.yml) and the injection's own observation and training-noise seed (meta.json).
 #
 #     python src/data.py --injections 100          # once: data/injections/ (CPU, < 1 min)
@@ -24,7 +24,8 @@
 #
 # Options: the environment variables of scripts/pipeline.sh. The runs go to output/injections/ (a run is ~1.2 GB and
 # ~5000 files, 100 runs ~120 GB: check the quota of the disk, or export OUTPUT_BASE=<a scratch folder>).
-# Result per injection: <OUTPUT_BASE>/<date>-<job>-injNNN_<stamp>/refine/summary.txt (+ nis_weights.npz, plots).
+# Result per injection: <OUTPUT_BASE>/<date>-<job>-injNNN_<stamp>/compare_1src.png, refine/summary.txt
+# (+ nis_weights.npz).
 set -uo pipefail
 REPO="${SLURM_SUBMIT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 [ -f "$REPO/scripts/pipeline.sh" ] || { echo "FATAL: submit from the repository root" >&2; exit 1; }

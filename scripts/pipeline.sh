@@ -6,7 +6,9 @@
 #                          observation, noise seed)
 #   1. falcon training     python -m falcon.cli launch ... --timeout TIMEOUT, then falcon samples the posterior
 #   one source (config_1src.yml: Radler, injections):
-#   2. refinement + NIS    src/refine.py -> <run>/refine/ (summary.txt, nis_weights.npz, corner_nis_vs_sbi.png)
+#   2. refinement + NIS    src/refine.py             -> <run>/refine/ (summary.txt, nis_weights.npz, corner_nis_vs_sbi.png)
+#   3. waveforms           src/reconstruction.py     -> <run>/recon.npz (SBI and SBI + NIS; needs components.npz)
+#   4. final figure        src/plot.py compare       -> <run>/compare_1src.png
 #   N sources (config_2src.yml, config_3src.yml):
 #   2. falcon corners      src/plot.py falcon        -> <run>/plots/
 #   3. Gibbs (i-SIR)       src/gibbs.py              -> <run>/gibbs/ (summary.txt, draws.npz, MCMC ESS)
@@ -166,9 +168,9 @@ fi
 [ "${SKIP_POST:-0}" = "1" ] && { echo "[$(stamp)] SKIP_POST=1: done, $RUNDIR"; exit 0; }
 
 # ---- truth for the plots: TRUTH, else the z_true next to the observation ------------------------------------------
+obs="$(sed -n 's/^ *observed: *//p' "$RUNDIR/config_frozen.yml" 2>/dev/null | head -1 | tr -d "'\"")"
+[[ -z "$obs" || "$obs" = /* ]] || obs="$REPO/$obs"
 if [ -z "${TRUTH:-}" ]; then
-    obs="$(sed -n 's/^ *observed: *//p' "$RUNDIR/config_frozen.yml" 2>/dev/null | head -1 | tr -d "'\"")"
-    [[ -z "$obs" || "$obs" = /* ]] || obs="$REPO/$obs"
     for cand in "$(dirname "$obs")/z_true.npy" "$(dirname "$obs")/z_true_1d.npy"; do
         [ -n "$obs" ] && [ -f "$cand" ] && { TRUTH="$cand"; break; }
     done
@@ -184,7 +186,26 @@ if [ "$NSRC" = "1" ]; then
     # shellcheck disable=SC2086
     "$PY" -B src/refine.py --run-dir "$RUNDIR" ${TRUTH:+--truth "$TRUTH"} $RARGS || {
         echo "FATAL: refinement failed; the falcon run is complete: $RUNDIR" >&2; exit 1; }
-    echo "[$(stamp)] done: $RDIR/summary.txt"
+    # ---- 3-4. waveform reconstruction and final figure (need the data set's components.npz: src/data.py) ---------
+    RECON="$RUNDIR/recon.npz"; RECON_ARGS=""; FIG="$RUNDIR/compare_1src.png"
+    [ "$SMOKE" = "1" ] && { RECON="$RUNDIR/recon_smoke.npz"; RECON_ARGS="--n 40 --batch 20"; FIG="$RUNDIR/compare_1src_smoke.png"; }
+    if [ -n "${obs:-}" ] && [ ! -f "$(dirname "$obs")/components.npz" ]; then
+        echo "WARNING: no $(dirname "$obs")/components.npz (the injected signal; python src/data.py --radler or" \
+             "--injections builds it): no waveform reconstruction and final figure. Results: $RDIR" >&2
+        exit 0
+    fi
+    echo "[$(stamp)] stage 3: posterior waveform reconstruction (src/reconstruction.py) -> $RECON"
+    for try in 1 2; do                                 # a rare JAX/torch start-up hang: bounded, retried once
+        # shellcheck disable=SC2086
+        timeout 1800 "$PY" -B src/reconstruction.py --run-dir "$RUNDIR" --refine-dir "$RDIR" --out "$RECON" $RECON_ARGS \
+            && break
+        echo "WARNING: reconstruction attempt $try failed" >&2
+    done
+    echo "[$(stamp)] stage 4: final figure (src/plot.py compare ${COMPARE_ARGS:-}) -> $FIG"
+    # shellcheck disable=SC2086
+    "$PY" -B src/plot.py compare --run-dir "$RUNDIR" --refine-dir "$RDIR" --recon "$RECON" --out "$FIG" ${COMPARE_ARGS:-} \
+        || echo "WARNING: final figure failed; the refinement results are complete: $RDIR" >&2
+    echo "[$(stamp)] done: $RDIR/summary.txt, $FIG"
     exit 0
 fi
 

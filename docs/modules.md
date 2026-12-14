@@ -25,7 +25,7 @@ flows        <- model, report, run           sampling with log q, qcflat proposa
 
 refine       <- run, flows, simulator, likelihood, report, plot       single source, stage 2
 gibbs        <- run, flows, simulator, likelihood, priors, report, refine   N sources, stage 3
-reconstruction <- run, likelihood, report                           N sources, stage 4
+reconstruction <- run, likelihood, report                           stage 4 (N sources), stage 3 (one source)
 plot         <- run, coordinates, report, simulator                   corners and the comparison figure
 ```
 
@@ -47,8 +47,8 @@ plot         <- run, coordinates, report, simulator                   corners an
 | [`report.py`](src/report.md) | diagnostics and text output | `weight_diagnostics`, `autocorr_time`, `split_rhat`, `summary_table` |
 | [`refine.py`](src/refine.md) | single-source stage 2: qcflat refinement + NIS, falcon-flow NIS, selection by ESS | CLI `--run-dir` |
 | [`gibbs.py`](src/gibbs.md) | multi-source stage 3: block flows + i-SIR Gibbs | CLI `--run-dir` |
-| [`reconstruction.py`](src/reconstruction.md) | multi-source stage 4: posterior waveform bands | CLI `--run-dir` |
-| [`plot.py`](src/plot.md) | corner plots, the final comparison figure | CLI `falcon`, `compare` |
+| [`reconstruction.py`](src/reconstruction.md) | posterior waveform bands (SBI with Gibbs or NIS) | CLI `--run-dir` |
+| [`plot.py`](src/plot.md) | corner plots, the final figure of every pipeline | CLI `falcon`, `compare` |
 
 `mystyle.mplstyle` is the matplotlib style of the paper figures (`plot.paper_style`).
 

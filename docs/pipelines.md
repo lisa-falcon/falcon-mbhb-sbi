@@ -6,7 +6,7 @@ resolves `./src` and `./data/...` in the configs against the current directory.
 
 | pipeline   | data (`src/data.py`)   | config            | sbatch                      | final result                                  |
 |------------|------------------------|-------------------|-----------------------------|-----------------------------------------------|
-| Radler     | `--radler`             | `config_1src.yml` | `submit_radler.sbatch`      | `<run>/refine/summary.txt`, `corner_nis_vs_sbi.png` |
+| Radler     | `--radler`             | `config_1src.yml` | `submit_radler.sbatch`      | `<run>/compare_1src.png`, `<run>/refine/summary.txt` |
 | injections | `--injections 100`     | `config_1src.yml` | `submit_injections.sbatch`  | the same, once per injection (Slurm array)    |
 | 2 sources  | `--sources 2`          | `config_2src.yml` | `submit_2src.sbatch`        | `<run>/compare_2src.png`, `<run>/gibbs/summary.txt` |
 | 3 sources  | `--sources 3`          | `config_3src.yml` | `submit_3src.sbatch`        | `<run>/compare_3src.png`, `<run>/gibbs/summary.txt` |
@@ -26,6 +26,8 @@ Everything a pipeline writes stays in the repository's `output/` folder:
 1  falcon launch        sequential training of the posterior for --timeout seconds, then posterior sampling
    one source:
 2  src/refine.py        refinement + NIS                         -> <run>/refine/
+3  src/reconstruction.py posterior waveforms (SBI, SBI + NIS)    -> <run>/recon.npz
+4  src/plot.py compare  SBI vs SBI + NIS corner + waveforms      -> <run>/compare_1src.png
    N sources:
 2  src/plot.py falcon   corner plots of falcon's draws           -> <run>/plots/
 3  src/gibbs.py         Gibbs (i-SIR) block sampling             -> <run>/gibbs/
@@ -86,10 +88,24 @@ Outputs:
 - `nis_weights_refine.npz`, `nis_weights_falcon.npz`
 - `nis_weights.npz`, the selected one
 - `summary.txt` / `summary.json`, with medians, 90 % intervals, the truth's quantile, ESS and PSIS k-hat
-- `corner_nis_vs_sbi.png`
+- `corner_nis_vs_sbi.png`, a quick diagnostic corner
 
 `refined/` and `falcon_flow/` are reused on a rerun once complete (`draws.npz` + `result.json`). A job killed before
 that point redoes the 2 M simulations and the training.
+
+### Stages 3-4, one source: waveforms and the final figure
+
+Like stages 4-5 of the multi-source pipelines, with the final NIS posterior in place of Gibbs:
+
+- `src/reconstruction.py` simulates the whitened signal for 500 SBI draws and 500 NIS draws resampled by weight
+  (angles from their grid conditional) and stores the 5/50/95 % bands of h and h - h_inj in `<run>/recon.npz`.
+- `src/plot.py compare` draws `<run>/compare_1src.png` in the layout of the paper's Radler figure: the corner of SBI
+  and SBI + NIS with the NIS ESS, and the A/E waveform panels from 3 h before to 20 min after the merger and from
+  40 min before to 15 min after it.
+
+Both need the observation's `components.npz` (the injected signal h_inj). `data.py` writes it for the injections,
+and for Radler when `LDC1-1_MBHB_v2_FD_noiseless.hdf5` is present. Without it the pipeline skips the two stages with
+a warning; the refinement results are complete either way.
 
 ### Stages 2-5, N sources: falcon -> Gibbs
 

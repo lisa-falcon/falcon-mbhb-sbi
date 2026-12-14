@@ -4,7 +4,7 @@ output/*
 output/slurm/*
 !output/slurm/.gitkeep
 wandb/
-# the LDC file is downloaded (README), not versioned
+# the LDC files are optional downloads (README, Step 0), not versioned
 *.hdf5
 # python
 __pycache__/

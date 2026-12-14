@@ -51,8 +51,8 @@ The later stages add their own subfolders. `Run` reads only the entries marked "
 
 The observation is not stored in the run. `Run` finds it from the config entry `graph.x.observed` (e.g.
 `./data/three_source_ovl/x_obs.npy`), resolved against the run directory, the repository root and the current
-directory, in that order. For multi-source data sets `scenario()` also reads `components.npz` from the same folder
-(`s (N, 2, 8640)`, `noise (2, 8640)`, `z_true (11 N,)`; see [data.md](../data.md)).
+directory, in that order. `scenario()` also reads `components.npz` from the same folder (`s (N, 2, 8640)`,
+`noise (2, 8640)`, `z_true (11 N,)`; see [data.md](../data.md)); `data.py` writes it for every data set.
 
 ### Config entries used
 
@@ -151,8 +151,8 @@ Cached properties (computed once per `Run`):
 Methods:
 
 - `scenario() -> (s (N, 2, T), noise (2, T), z_true (11 N,)) | None`: the components of a simulated observation from
-  `components.npz` next to the observation, float64; `None` if that file does not exist (e.g. Radler and the
-  single injections).
+  `components.npz` next to the observation, float64; `None` if that file does not exist (e.g. Radler without the
+  LDC noiseless file, or an observation from elsewhere).
 - `tokens() -> ndarray (1, n_tokens, 13)` float32: the chirp tokens of `x_obs`, from a fresh instance of
   `graph.tokens.simulator` (`n_tokens = 320` in the configs).
 - `falcon_draws(ssb=True) -> ndarray (rows, 11 N)` float64: falcon's posterior draws, joint layout, SSB (or the

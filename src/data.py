@@ -1,7 +1,7 @@
 """Build the observations of the four pipelines (CPU only; at least one option is required).
 
-    python src/data.py --radler                       # data/radler/{x_obs_ours_1d.npy, z_true_1d.npy}
-    python src/data.py --injections 100               # data/injections/injection_NNN/{x_obs.npy, z_true.npy, meta.json}
+    python src/data.py --radler                       # data/radler/{x_obs_ours_1d.npy, z_true_1d.npy, components.npz}
+    python src/data.py --injections 100               # data/injections/injection_NNN/{x_obs.npy, z_true.npy, meta.json, components.npz}
     python src/data.py --sources 2                    # data/two_source_ovl/{x_obs.npy, z_true.npy, components.npz, summary.json}
     python src/data.py --sources 3 --spacing 0.5      # data/three_source_ovl/...
 
@@ -14,13 +14,19 @@ overwritten: the step says so and is skipped (delete the files to rebuild them).
     and the source's 11-column SSB truth read from the file header (coordinates.ldc_params_to_z). Needs
     LDC1-1_MBHB_v2_FD.hdf5 in data/radler/ or data/:
         wget https://lisa-ldc.in2p3.fr/media/uploads/LDC1-1_MBHB_v2_FD.hdf5 -P data/
+    components.npz (the injected signal of the waveform-reconstruction figure; s = the LDC noiseless signal through
+    the same window and whitening, noise = x_obs - s) needs LDC1-1_MBHB_v2_FD_noiseless.hdf5 next to it; without it
+    that file is skipped with a note, and everything else works:
+        wget https://lisa-ldc.in2p3.fr/media/uploads/LDC1-1_MBHB_v2_FD_noiseless.hdf5 -P data/
 
 --injections N  [--seed 20261029] [--chunk 4]
     N injections drawn from the single-source prior of config_1src.yml. Injection i gets three uint32 seeds from
     SeedSequence(seed).spawn(N)[i] (parameters, observation noise, falcon training noise): the population is
     independent of N, of the chunking and of restarts, so `--injections 10` gives the first ten of the 100.
-    x_obs = clean signal + one noise realisation, both through the whitening chain. meta.json holds the seeds;
-    scripts/pipeline.sh passes training_noise_seed to falcon (graph.x.simulator.seed) for that injection.
+    x_obs = clean signal + one noise realisation, both through the whitening chain; components.npz holds the two
+    (s, noise). meta.json holds the seeds; scripts/pipeline.sh passes training_noise_seed to falcon
+    (graph.x.simulator.seed) for that injection. Injections made before components.npz existed get it on the next
+    run, recomputed and checked bit for bit against their x_obs.npy.
 
 --sources N  [--spacing 0.5] [--indices 54,97,34] [--noise-seed 20261207] [--out DIR]
     N overlapping sources in one window: source 1 is the Radler truth, sources 2..N are the injections listed in
@@ -60,6 +66,8 @@ DATA = REPO / "data"
 CONFIG_1SRC = REPO / "config_1src.yml"
 LDC_FILE = "LDC1-1_MBHB_v2_FD.hdf5"
 LDC_URL = f"https://lisa-ldc.in2p3.fr/media/uploads/{LDC_FILE}"
+LDC_NOISELESS = "LDC1-1_MBHB_v2_FD_noiseless.hdf5"
+LDC_NOISELESS_URL = f"https://lisa-ldc.in2p3.fr/media/uploads/{LDC_NOISELESS}"
 INJECTION_SEED = 20261029            # the injection campaign of the paper
 SOURCES_NOISE_SEED = 20261207        # the shared noise of the multi-source observations
 SOURCES_INDICES = (54, 97, 34)       # injections used as sources 2, 3, 4 of the multi-source tests
@@ -93,8 +101,8 @@ def _snr(x, scale) -> float:
 
 
 # ---------------------------------------------------------------------------------------------- Radler
-def find_ldc_file() -> Path | None:
-    for p in (DATA / "radler" / LDC_FILE, DATA / LDC_FILE):
+def find_ldc_file(name: str = LDC_FILE) -> Path | None:
+    for p in (DATA / "radler" / name, DATA / name):
         if p.is_file():
             return p
     return None
@@ -102,8 +110,37 @@ def find_ldc_file() -> Path | None:
 
 def make_radler(out: Path = DATA / "radler") -> None:
     names = ("x_obs_ours_1d.npy", "z_true_1d.npy")
-    if _skip(out, names):
+    if not _skip(out, names):
+        _radler_observation(out, names)
+    _radler_components(out, names)
+
+
+def _radler_components(out: Path, names) -> None:
+    """components.npz: the LDC noiseless signal through the same window and whitening as x_obs (s, (1, 2, T)),
+    noise = x_obs - s, and the truth; the injected signal h_inj of the reconstruction figure."""
+    dest = out / "components.npz"
+    if dest.exists():
+        print(f"{_rel(dest)} already exists; skipped (delete it to rebuild)")
         return
+    h5 = find_ldc_file(LDC_NOISELESS)
+    if h5 is None:
+        print(f"radler: no {LDC_NOISELESS} in data/radler/ or data/, so no {_rel(dest)} (the injected signal of "
+              f"the waveform-reconstruction figure; everything else works without it). Download it with\n"
+              f"    wget {LDC_NOISELESS_URL} -P {_rel(DATA)}")
+        return
+    C.import_mbhb_ns()
+    from mbhb_ns.ldc import load_merger_window
+    import simulator
+
+    s = np.asarray(simulator.whiten_ldc_window(load_merger_window(str(h5))), np.float32).reshape(2, -1)
+    x = np.load(out / names[0]).reshape(2, -1)
+    z = np.load(out / names[1]).astype(np.float64)
+    np.savez(dest, s=s[None], noise=(x - s).astype(np.float32), z_true=z)
+    print(f"radler: wrote {_rel(dest)} from {h5.name}; SNR of the noiseless signal "
+          f"{_snr(s, simulator.pipeline(1).exponent_scale):.1f}, std of x_obs - s {np.round((x - s).std(1), 3)}")
+
+
+def _radler_observation(out: Path, names) -> None:
     h5 = find_ldc_file()
     if h5 is None:
         raise SystemExit(f"{LDC_FILE} not found in data/radler/ or data/. Download it with\n"
@@ -161,7 +198,7 @@ def make_injections(n: int, seed: int = INJECTION_SEED, chunk: int = 4, out: Pat
         if old != settings:
             raise SystemExit(f"{_rel(out)}/settings.json was made with other settings "
                              f"(seed {old.get('seed')}, chunk {old.get('chunk')}); use another folder or delete it")
-    names = ("x_obs.npy", "z_true.npy", "meta.json")
+    names = ("x_obs.npy", "z_true.npy", "meta.json", "components.npz")
     folder = [out / f"injection_{i:03d}" for i in range(n)]
     todo = [i for i in range(n) if not _exists(folder[i] / f for f in names)]
     if not todo:
@@ -194,14 +231,20 @@ def make_injections(n: int, seed: int = INJECTION_SEED, chunk: int = 4, out: Pat
             if not all(np.isfinite(a).all() for a in (clean[i - start], noise, x)):
                 raise RuntimeError(f"non-finite signal or noise in injection {i}")
             folder[i].mkdir(parents=True, exist_ok=True)
-            np.save(folder[i] / "x_obs.npy", x)
-            np.save(folder[i] / "z_true.npy", z[i])
             snrs[i] = _snr(clean[i - start], bp.exponent_scale)
-            _write_json(folder[i] / "meta.json", dict(index=i, campaign_seed=int(seed), **seeds[i],
-                                                       snr=snrs[i], z_true=z[i].tolist(), labels=C.LABELS))
+            if _exists(folder[i] / f for f in names[:3]):   # an older injection: add components.npz only
+                if not np.array_equal(np.load(folder[i] / "x_obs.npy"), x):
+                    raise SystemExit(f"{_rel(folder[i])}/x_obs.npy differs from its recomputation; not touched")
+            else:
+                np.save(folder[i] / "x_obs.npy", x)
+                np.save(folder[i] / "z_true.npy", z[i])
+                _write_json(folder[i] / "meta.json", dict(index=i, campaign_seed=int(seed), **seeds[i],
+                                                           snr=snrs[i], z_true=z[i].tolist(), labels=C.LABELS))
+            np.savez(folder[i] / "components.npz", s=clean[i - start][None], noise=noise, z_true=z[i])
         print(f"  injections {start:03d}-{stop - 1:03d} done", flush=True)
     v = np.array(list(snrs.values()))
-    print(f"injections: wrote {len(v)}; optimal SNR median {np.median(v):.0f}, range {v.min():.0f}-{v.max():.0f}")
+    print(f"injections: {len(v)} built or completed; optimal SNR median {np.median(v):.0f}, "
+          f"range {v.min():.0f}-{v.max():.0f}")
 
 
 # ---------------------------------------------------------------------------------------------- multi-source

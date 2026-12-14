@@ -7,8 +7,9 @@ exist says so and is skipped. Delete the files to rebuild them.
 ```
 data/
   LDC1-1_MBHB_v2_FD.hdf5          the LDC1-1 ("Radler") file, downloaded (not in git)
-  radler/            x_obs_ours_1d.npy, z_true_1d.npy
-  injections/        settings.json, injection_000 .. injection_099/{x_obs.npy, z_true.npy, meta.json}
+  LDC1-1_MBHB_v2_FD_noiseless.hdf5  its noiseless version, downloaded (not in git; only for components.npz)
+  radler/            x_obs_ours_1d.npy, z_true_1d.npy, components.npz
+  injections/        settings.json, injection_000 .. injection_099/{x_obs.npy, z_true.npy, meta.json, components.npz}
   two_source_ovl/    x_obs.npy, z_true.npy, components.npz, summary.json
   three_source_ovl/  the same for three sources
 ```
@@ -29,17 +30,22 @@ data/
 ```
 
   phi0 and psi are marginalised in every likelihood and posterior. N sources are N blocks side by side.
+- **`components.npz`** (every data set): `s`, the N clean (noiseless) signals `(N, 2, 8640)` float32, `noise`
+  `(2, 8640)` float32 and `z_true`, with `s.sum(0) + noise = x_obs`. Only the waveform reconstruction and the final
+  figure use it: `s` is the injected signal h_inj there.
 
 ## `--radler`
 
-The LDC1-1 MBHB-0 data ("Radler", noisy, frequency-domain generation). Download the file once:
+The LDC1-1 MBHB-0 data ("Radler", noisy, frequency-domain generation). The products below ship with the repository;
+the LDC files are needed only to rebuild or check them:
 
 ```bash
 wget https://lisa-ldc.in2p3.fr/media/uploads/LDC1-1_MBHB_v2_FD.hdf5 -P data/
+wget https://lisa-ldc.in2p3.fr/media/uploads/LDC1-1_MBHB_v2_FD_noiseless.hdf5 -P data/     # for components.npz
 python src/data.py --radler
 ```
 
-The file may sit in `data/` or in `data/radler/`.
+The files may sit in `data/` or in `data/radler/`.
 
 - **`x_obs_ours_1d.npy`.**
   1. `mbhb_ns.ldc.load_merger_window` reads the 8640 TDI samples (X, Y, Z) centred on the merger and forms A, E, T.
@@ -56,6 +62,11 @@ The file may sit in `data/` or in `data/radler/`.
   - t_c = 0, because the window is centred on the merger.
 
   The optimal SNR of this truth is 390.
+- **`components.npz`** (only with `LDC1-1_MBHB_v2_FD_noiseless.hdf5`; otherwise a note is printed and everything
+  else works). `s` is the LDC noiseless signal through the same window and whitening as `x_obs`, i.e. the injected
+  signal of the paper's Radler figure (identical to the paper's `radler_clean_1d.npy`); `noise = x_obs - s`. It is
+  built on the next `--radler` call when the noiseless file appears, without touching `x_obs` and `z_true`. It is
+  not replaced by our waveform model at the truth, which differs from the LDC signal by up to 0.06 (noise sigma 1).
 
 ## `--injections N`
 
@@ -75,6 +86,9 @@ These are the injections of the paper's coverage test, drawn from the single-sou
 - **Signals.** Clean signals are computed in chunks of 4, aligned to absolute indices. The noise of each injection
   is one realisation from its own key.
 - **`meta.json`.** It records the seeds, the optimal SNR and the truth.
+- **`components.npz`.** The clean signal and the noise of `x_obs`. Injection folders made before this file existed
+  get it on the next `--injections N` call; their `x_obs` is recomputed and must match bit for bit (otherwise the
+  script stops and changes nothing).
 
 The 80 injections released with the paper's posteriors (`injection_XXX/event.npz`) have the same `x_obs` bit for bit.
 

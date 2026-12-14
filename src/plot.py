@@ -1,7 +1,8 @@
 """Figures.
 
     python src/plot.py falcon  --run-dir RUNDIR [--truth z_true.npy]          # falcon corners, any number of sources
-    python src/plot.py compare --run-dir RUNDIR [--gibbs-dir DIR] [--recon recon.npz] [--ns samples] [--out PNG]
+    python src/plot.py compare --run-dir RUNDIR [--gibbs-dir DIR | --refine-dir DIR] [--recon recon.npz] [--ns samples]
+                               [--out PNG]
 
 * ``falcon``: corner plots of falcon's posterior draws (SSB, phi0/psi dropped, t_c in hours) per source and, for N
   sources, a cross-source corner (log10 Mc, log10 DL, t_c of every source); summary.txt. -> <run dir>/plots/
@@ -10,7 +11,10 @@
   posterior waveform reconstruction of the total signal (data, injected, SBI median; h - h_inj with each method's 90%
   band against the noise 1 sigma), left the whole day, right from 3 h before the first merger to 20 min after the
   last. Quantiles from reconstruction.py. -> <run dir>/compare_<N>src.png
-* ``single_source_corner`` (called by refine.py): the final NIS posterior over falcon's draws.
+  One source (Radler, an injection; final figure of the paper's Radler layout): SBI (sky blue) and the final NIS
+  posterior of refine.py ("SBI + NIS", orange dashed, weighted) with the NIS ESS; the waveform panels show 3 h before
+  to 20 min after the true t_c [h] and 40 min before to 15 min after [min]. -> <run dir>/compare_1src.png
+* ``single_source_corner`` (called by refine.py): quick diagnostic corner of the final NIS over falcon's draws.
 
 NS samples (--ns, optional, comma-separated files are concatenated): .npz with one array per parameter (log10_Mc_1,
 eta_1, ...) or a 'samples' array (+ optional 'weights'), .npy, or .csv/.txt with 9 N (+ weight) or 11 N columns, SSB,
@@ -36,8 +40,9 @@ HERE = Path(__file__).resolve().parent
 YEAR, HOUR = C.SECONDS_PER_YEAR, 3600.0
 C_SBI, C_POST, C_NS, C_DATA = "#56B4E9", "#E69F00", "#D6336C", "0.72"
 STYLE = {"sbi": dict(color=C_SBI, ls="-", lw=0.9), "gibbs": dict(color=C_POST, ls="--", lw=0.7),
-         "ns": dict(color=C_NS, ls="-", lw=0.9)}
-METHOD = {"sbi": ("SBI", C_SBI, 0.55), "gibbs": ("Gibbs (i-SIR)", C_POST, 0.45), "ns": ("NS", C_NS, 0.35)}
+         "nis": dict(color=C_POST, ls="--", lw=0.7), "ns": dict(color=C_NS, ls="-", lw=0.9)}
+METHOD = {"sbi": ("SBI", C_SBI, 0.55), "gibbs": ("Gibbs (i-SIR)", C_POST, 0.45), "nis": ("SBI + NIS", C_POST, 0.45),
+          "ns": ("NS", C_NS, 0.35)}
 ORDER = [2, 3, 0, 1, 5, 6, 7, 9, 10]          # per-source corner order: D_L, cos i, Mc, eta, t_c, lambda, sin b, a1, a2
 SHORT = {0: r"\log_{10}\mathcal{M}_{c", 1: r"\eta_{", 2: r"\log_{10}D_{L", 3: r"\cos\iota_{", 5: r"\Delta t_{c",
          6: r"\lambda_{", 7: r"\sin\beta_{", 9: r"a_{1", 10: r"a_{2"}
@@ -214,35 +219,45 @@ def time_axis():
     return float(_window_t_start(grid)) + np.arange(grid.n_td) * grid.dt
 
 
-def recon_panels(fig, x_obs, h_inj, err, t_h, tcs_h, x0, x1, y_top, ph, pr, noise_std, sbi_med=None, fs=9):
+XLAB_ABS = r"$t - 24\,960\,000\,\mathrm{s}\ [\mathrm{h}]$"
+
+
+def recon_panels(fig, x_obs, h_inj, err, t_h, tcs_h, x0, x1, y_top, ph, pr, noise_std, sbi_med=None, fs=9,
+                 windows=None):
     """Per channel: data, injected signal, SBI median (top); h - h_inj with each method's 90% band (bottom).
-    err: {method: (3, 2, T) 5/50/95% quantiles of h - h_inj}. Returns the lower edge of the shared legend."""
+    err: {method: (3, 2, T) 5/50/95% quantiles of h - h_inj}. windows: two ((lo, hi) [h, on the t_h axis], unit
+    factor of the shown axis, x label, title); default the whole day and first t_c - 3 h to last t_c + 20 min.
+    Returns the lower edge of the shared legend."""
     pw, hs, gap, vs = (x1 - x0 - 0.04) / 2, 0.04, 0.003, 0.035
-    win = (min(tcs_h) - 3.0, max(tcs_h) + 1 / 3)
-    titles = ("one-day segment", r"first $t_c - 3\,\mathrm{h}$ to last $t_c + 20\,\mathrm{min}$")
+    if windows is None:
+        windows = (((t_h.min(), t_h.max()), 1.0, XLAB_ABS, "one-day segment"),
+                   ((min(tcs_h) - 3.0, max(tcs_h) + 1 / 3), 1.0, XLAB_ABS,
+                    r"first $t_c - 3\,\mathrm{h}$ to last $t_c + 20\,\mathrm{min}$"))
     for c, ch in enumerate(("A", "E")):
         ytop_c = y_top - c * (ph + pr + gap + vs)
-        for m, rng in enumerate(((t_h.min(), t_h.max()), win)):
+        for m, (rng, u, xlab, title) in enumerate(windows):
             sel = (t_h >= rng[0]) & (t_h <= rng[1])
+            tt = t_h * u
             ax = fig.add_axes([x0 + m * (pw + hs), ytop_c - ph, pw, ph])
             axr = fig.add_axes([x0 + m * (pw + hs), ytop_c - ph - gap - pr, pw, pr], sharex=ax)
-            ax.plot(t_h[sel], x_obs[c][sel], color=C_DATA, lw=0.3, label="data")
+            ax.plot(tt[sel], x_obs[c][sel], color=C_DATA, lw=0.3, label="data")
             if sbi_med is not None:
-                ax.plot(t_h[sel], sbi_med[c][sel], color=C_SBI, lw=0.8, label="SBI median")
-            ax.plot(t_h[sel], h_inj[c][sel], color="k", ls=(0, (2.0, 1.5)), lw=0.45, label="injected")
+                ax.plot(tt[sel], sbi_med[c][sel], color=C_SBI, lw=0.8, label="SBI median")
+            ax.plot(tt[sel], h_inj[c][sel], color="k", ls=(0, (2.0, 1.5)), lw=0.45, label="injected")
             sd = float(noise_std[c])
             axr.axhspan(-sd, sd, color="0.88", lw=0, label=r"noise $1\sigma$")
             top = 2.2 * sd
             for key, q in err.items():
                 name, col, al = METHOD[key]
-                axr.fill_between(t_h[sel], q[0, c][sel], q[2, c][sel], color=col, alpha=al, lw=0, label=f"{name} 90%")
-                axr.plot(t_h[sel], q[1, c][sel], color=col, lw=0.4)
+                axr.fill_between(tt[sel], q[0, c][sel], q[2, c][sel], color=col, alpha=al, lw=0,
+                                 label=name + (r" 90\%" if plt.rcParams["text.usetex"] else " 90%"))
+                axr.plot(tt[sel], q[1, c][sel], color=col, lw=0.4)
                 top = max(top, 1.1 * float(np.abs(q[[0, 2], c][:, sel]).max()))
             axr.axhline(0.0, color="k", ls="--", lw=0.4)
             for a in (ax, axr):
                 for tc in tcs_h:
-                    a.axvline(tc, color="k", ls="--", lw=0.4)
-                a.set_xlim(*rng)
+                    a.axvline(tc * u, color="k", ls="--", lw=0.4)
+                a.set_xlim(rng[0] * u, rng[1] * u)
                 a.tick_params(labelsize=fs * 0.72, pad=1.5)
             ax.locator_params(axis="y", nbins=4)
             axr.set_ylim(-top, top)
@@ -252,9 +267,9 @@ def recon_panels(fig, x_obs, h_inj, err, t_h, tcs_h, x0, x1, y_top, ph, pr, nois
                 ax.set_ylabel(f"whitened ${ch}$", fontsize=fs, labelpad=1)
                 axr.set_ylabel(r"$h-h_\mathrm{inj}$", fontsize=fs - 1.5, labelpad=1)
             if c == 1:
-                axr.set_xlabel(r"$t - 24\,960\,000\,\mathrm{s}\ [\mathrm{h}]$", fontsize=fs, labelpad=1)
+                axr.set_xlabel(xlab, fontsize=fs, labelpad=1)
             if c == 0:
-                ax.set_title(titles[m], fontsize=fs, pad=3)
+                ax.set_title(title, fontsize=fs, pad=3)
             if c == 1 and m == 0:
                 h1, l1 = ax.get_legend_handles_labels()
                 h2, l2 = axr.get_legend_handles_labels()
@@ -266,12 +281,13 @@ def recon_panels(fig, x_obs, h_inj, err, t_h, tcs_h, x0, x1, y_top, ph, pr, nois
     return leg.get_window_extent().transformed(fig.transFigure.inverted()).y0
 
 
-def _label(c, k):
-    lab = SHORT[c] + (",%d}" % k if c in (0, 2, 5, 9, 10) else "%d}" % k)
+def _label(c, k=None):
+    """TeX label of column c of source k (no source index for k None, single-source figures)."""
+    lab = SHORT[c] + ("}" if k is None else ",%d}" % k if c in (0, 2, 5, 9, 10) else "%d}" % k)
     return "$" + lab + (r"\,[\mathrm{s}]" if c == 5 else "") + "$"
 
 
-def compare_figure(run_dir, gibbs_dir=None, recon=None, ns=None, ns_recon=None, out=None):
+def compare_figure(run_dir, gibbs_dir=None, recon=None, ns=None, ns_recon=None, out=None, refine_dir=None):
     import json
     from run import Run
     paper_style()
@@ -285,8 +301,17 @@ def compare_figure(run_dir, gibbs_dir=None, recon=None, ns=None, ns_recon=None, 
     if ns:
         sets.append(("ns",) + load_ns(ns, n))
     gdir = Path(gibbs_dir or run.dir / "gibbs")
-    gres = None
-    if (gdir / "draws.npz").is_file():
+    gres, nis_ess = None, None
+    if n == 1:                                                  # one source: the final NIS posterior of refine.py
+        f = Path(refine_dir or run.dir / "refine") / "nis_weights.npz"
+        if f.is_file():
+            d = np.load(f, allow_pickle=False)
+            w = R.normalized(d["logw"])
+            nis_ess = 100.0 / np.sum(w ** 2) / len(w) if w.sum() > 0 else 0.0
+            sets.append(("nis", C.full_rows(np.asarray(d["samples"], float)), w))
+        else:
+            print(f"no NIS posterior at {f} (run src/refine.py); SBI only")
+    elif (gdir / "draws.npz").is_file():
         if (gdir / "result.json").is_file():
             gres = json.loads((gdir / "result.json").read_text())
         else:
@@ -305,11 +330,18 @@ def compare_figure(run_dir, gibbs_dir=None, recon=None, ns=None, ns_recon=None, 
     side = 12.0 if n <= 2 else 16.0
     fig = plt.figure(figsize=(side, side))
     left, bottom, size = 0.05, 0.045, 0.94 / D
-    corner_grid(fig, shown, tt, cols, [_label(c, k + 1) for k in range(n) for c in ORDER], (left, bottom, size))
+    corner_grid(fig, shown, tt, cols, [_label(c, k + 1 if n > 1 else None) for k in range(n) for c in ORDER],
+                (left, bottom, size))
     # waveform reconstruction (upper right)
     x_obs, h_inj = sig.sum(0) + noise, sig.sum(0)
     t_h = (time_axis() - C.TC_ABS) / HOUR
     tcs_h = [truth[11 * k + 5] * YEAR / HOUR for k in range(n)]
+    windows = None
+    if n == 1:                                                  # the paper's Radler windows, around the true t_c
+        t_h, tcs_h = t_h - tcs_h[0], [0.0]
+        windows = (((-3.0, 1 / 3), 1.0, r"$t - t_c\ [\mathrm{h}]$",
+                    r"$-3\,\mathrm{h}$ to $+20\,\mathrm{min}$"),
+                   ((-40 / 60, 15 / 60), 60.0, r"$t - t_c\ [\mathrm{min}]$", r"$-40$ to $+15\,\mathrm{min}$"))
     rpath = Path(recon or run.dir / "recon.npz")
     err, sbi_med = {}, None
     if rpath.is_file():
@@ -323,19 +355,21 @@ def compare_figure(run_dir, gibbs_dir=None, recon=None, ns=None, ns_recon=None, 
         print(f"no waveform reconstruction at {rpath} (run src/reconstruction.py); bands left out")
     if ns_recon:
         err["ns"] = np.asarray(np.load(ns_recon, allow_pickle=False)["bands"], float) - h_inj[None]
-    err = {k: err[k] for k in ("sbi", "ns", "gibbs") if k in err}
-    x_wave, y_top = left + 0.6 * D * size, bottom + D * size - 0.005
+    err = {k: err[k] for k in ("sbi", "ns", "gibbs", "nis") if k in err}
+    x_wave, y_top = left + (0.6 if n > 1 else 0.53) * D * size, bottom + D * size - 0.005
     ph, pr = (0.075, 0.055) if n <= 2 else (0.07, 0.052)
     fs = 9.0 * side / 12.0
     y_leg = recon_panels(fig, x_obs, h_inj, err, t_h, tcs_h, x_wave, 0.99, y_top, ph, pr, noise.std(axis=-1),
-                         sbi_med, fs)
+                         sbi_med, fs, windows)
     handles = [Line2D([], [], **STYLE[k], label=METHOD[k][0]) for k, _, _ in sets]
     x_leg = x_wave + 0.25 * (0.99 - x_wave)
     leg = fig.legend(handles=handles, loc="upper left", bbox_to_anchor=(x_leg, y_leg - 0.015), frameon=False,
                      fontsize=12 * side / 12.0, handlelength=2.4)
     fig.canvas.draw()
     bb = leg.get_window_extent().transformed(fig.transFigure.inverted())
-    txt = "%d overlapping sources" % n
+    txt = "%d overlapping sources" % n if n > 1 else ""
+    if nis_ess is not None:
+        txt = r"SBI + NIS ESS $= %.2f\%%$" % nis_ess
     if gres:                                                    # per-source MCMC ESS = 1 / max tau of its parameters
         txt += "\n" + "MCMC ESS (of %s samples):" % f"{gres['n_post_samples']:,}"
         for k in range(n):                                      # tau is null (NaN) for a parameter that never moved
@@ -359,9 +393,11 @@ def main(argv=None):
     f.add_argument("--run-dir", required=True)
     f.add_argument("--truth", default=None)
     f.add_argument("--out", default=None, help="default <run dir>/plots")
-    c = sub.add_parser("compare", help="multi-source SBI vs Gibbs (vs NS) figure with waveform reconstruction")
+    c = sub.add_parser("compare", help="final figure: SBI vs Gibbs (N sources) or SBI + NIS (one source), with the "
+                                       "waveform reconstruction")
     c.add_argument("--run-dir", required=True)
-    c.add_argument("--gibbs-dir", default=None, help="default <run dir>/gibbs")
+    c.add_argument("--gibbs-dir", default=None, help="N sources: default <run dir>/gibbs")
+    c.add_argument("--refine-dir", default=None, help="one source: default <run dir>/refine (nis_weights.npz)")
     c.add_argument("--recon", default=None, help="default <run dir>/recon.npz")
     c.add_argument("--ns", default=None, help="nested-sampling samples (optional)")
     c.add_argument("--ns-recon", default=None, help="NS waveform quantiles .npz ('bands', 5/50/95%%)")
@@ -370,7 +406,7 @@ def main(argv=None):
     if a.what == "falcon":
         falcon_corners(a.run_dir, a.truth, a.out)
     else:
-        compare_figure(a.run_dir, a.gibbs_dir, a.recon, a.ns, a.ns_recon, a.out)
+        compare_figure(a.run_dir, a.gibbs_dir, a.recon, a.ns, a.ns_recon, a.out, a.refine_dir)
 
 
 if __name__ == "__main__":

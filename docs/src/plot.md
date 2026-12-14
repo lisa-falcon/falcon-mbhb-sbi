@@ -4,11 +4,12 @@ All figures of the pipelines. It has two command-line modes and one function tha
 
 - `falcon`: corner plots of falcon's posterior draws, run as stage 2 of the multi-source pipelines; it works for
   any number of sources.
-- `compare`: the final multi-source figure (stage 5). It shows a 9 N-parameter corner of SBI (falcon) against Gibbs,
-  optionally against nested sampling (NS), with the per-source MCMC ESS. The posterior waveform reconstruction from
-  [`reconstruction.py`](reconstruction.md) sits in the upper right.
-- `single_source_corner`: the NIS-vs-SBI corner of the single-source pipeline, called by
-  [`refine.py`](refine.md).
+- `compare`: the final figure of every pipeline (stage 5 of the multi-source ones, stage 4 of the single-source
+  ones). For N sources it shows a 9 N-parameter corner of SBI (falcon) against Gibbs, optionally against nested
+  sampling (NS), with the per-source MCMC ESS. For one source (Radler, an injection) it shows SBI against the final
+  NIS posterior ("SBI + NIS") with the NIS ESS, in the layout of the paper's Radler figure. The posterior waveform
+  reconstruction from [`reconstruction.py`](reconstruction.md) sits in the upper right.
+- `single_source_corner`: a quick NIS-vs-SBI diagnostic corner, called by [`refine.py`](refine.md).
 
 The module imports [`coordinates.py`](coordinates.md) and [`report.py`](report.md) at the top. It imports
 [`run.py`](run.md) (`Run`), [`simulator.py`](simulator.md) (`import_stack`, for the time axis) and the `corner`
@@ -19,8 +20,8 @@ package lazily. It forces the non-interactive `Agg` backend at import time. The 
 
 ```bash
 python src/plot.py falcon  --run-dir RUNDIR [--truth z_true.npy] [--out DIR]
-python src/plot.py compare --run-dir RUNDIR [--gibbs-dir DIR] [--recon recon.npz] [--ns FILES] [--ns-recon FILE]
-                           [--out PNG]
+python src/plot.py compare --run-dir RUNDIR [--gibbs-dir DIR | --refine-dir DIR] [--recon recon.npz] [--ns FILES]
+                           [--ns-recon FILE] [--out PNG]
 ```
 
 `falcon`:
@@ -35,23 +36,29 @@ python src/plot.py compare --run-dir RUNDIR [--gibbs-dir DIR] [--recon recon.npz
 
 | flag | default | meaning |
 |---|---|---|
-| `--run-dir` | required | a multi-source run whose observation has a `components.npz` |
-| `--gibbs-dir` | `None` -> `<run dir>/gibbs` | folder with `draws.npz` and `result.json` |
+| `--run-dir` | required | a run whose observation has a `components.npz` |
+| `--gibbs-dir` | `None` -> `<run dir>/gibbs` | N sources: folder with `draws.npz` and `result.json` |
+| `--refine-dir` | `None` -> `<run dir>/refine` | one source: folder with refine.py's `nis_weights.npz` |
 | `--recon` | `None` -> `<run dir>/recon.npz` | waveform quantiles of `reconstruction.py` |
 | `--ns` | `None` | nested-sampling samples, comma-separated files (formats below) |
 | `--ns-recon` | `None` | `.npz` with key `bands` (3, 2, T): the 5/50/95 % quantiles of the NS total signal h |
 | `--out` | `None` -> `<run dir>/compare_<N>src.png` | output file (parent folders are created) |
 
-How `scripts/pipeline.sh` calls it (multi-source branch only):
+How `scripts/pipeline.sh` calls it:
 
 ```bash
+# N sources
 "$PY" -B src/plot.py falcon --run-dir "$RUNDIR" ${TRUTH:+--truth "$TRUTH"}          # stage 2; failure = warning
 "$PY" -B src/plot.py compare --run-dir "$RUNDIR" --gibbs-dir "$GDIR" --recon "$RECON" --out "$FIG" ${COMPARE_ARGS:-}
 #   stage 5; failure is fatal. FIG=$RUNDIR/compare_<N>src.png, SMOKE=1: compare_<N>src_smoke.png with gibbs_smoke/
 #   and recon_smoke.npz. COMPARE_ARGS e.g. "--ns ns.npz --ns-recon ns_recon.npz"
+# one source
+"$PY" -B src/plot.py compare --run-dir "$RUNDIR" --refine-dir "$RDIR" --recon "$RECON" --out "$FIG" ${COMPARE_ARGS:-}
+#   stage 4; failure = warning (the refinement results are complete). FIG=$RUNDIR/compare_1src.png,
+#   SMOKE=1: compare_1src_smoke.png with refine_smoke/ and recon_smoke.npz
 ```
 
-The single-source pipeline does not call the CLI. `refine.py` calls `single_source_corner` directly.
+`refine.py` also calls `single_source_corner` directly (its diagnostic `corner_nis_vs_sbi.png`).
 
 ## Inputs and outputs
 
@@ -91,19 +98,23 @@ The corners use the `corner` package: 40 bins, smoothing 1.0, filled 50 %/90 % c
 - `run.scenario()` = `components.npz` next to the observation: `s` (N, 2, T) clean signals, `noise` (2, T) and
   `z_true` (11 N). Without it the script stops (`SystemExit`). **The truth comes from here, not from `--truth`.**
 - falcon's draws (SSB);
-- `<gibbs dir>/draws.npz` (`z_ssb`) and `<gibbs dir>/result.json` (`n_post_samples`, `tau`), if `draws.npz` exists;
-- `--recon` (`recon.npz`): `sbi_err_q`, `gibbs_err_q` (3, 2, T) and `sbi_h_q` (its median is drawn). If the file is
-  missing, a message is printed and the bands are left out;
+- N sources: `<gibbs dir>/draws.npz` (`z_ssb`) and `<gibbs dir>/result.json` (`n_post_samples`, `tau`), if
+  `draws.npz` exists;
+- one source: `<refine dir>/nis_weights.npz` (`samples`, `logw`), if it exists (otherwise SBI only, with a message);
+- `--recon` (`recon.npz`): `sbi_err_q`, `gibbs_err_q` or `nis_err_q` (3, 2, T) and `sbi_h_q` (its median is drawn).
+  If the file is missing, a message is printed and the bands are left out;
 - `--ns` and `--ns-recon` (optional).
 
-**Writes** `compare_<N>src.png`, 12 x 12 in (N <= 2) or 16 x 16 in (N >= 3), dpi 150.
+**Writes** `compare_<N>src.png`, 12 x 12 in (N <= 2) or 16 x 16 in (N >= 3), dpi 150 (`compare_1src.png` for one
+source).
 
 The figure contains:
 
 - **Lower-left corner** of all 9 N parameters, in the order per source D_L, cos iota, Mc, eta, Delta t_c, lambda,
   sin beta, a1, a2 (`ORDER`):
   - t_c is shown as Delta t_c = (t_c - t_c,true) in seconds, so the truth is at 0;
-  - SBI is sky blue, solid; Gibbs orange, dashed; NS magenta-red, solid;
+  - SBI is sky blue, solid; Gibbs or SBI + NIS (weighted) orange, dashed; NS magenta-red, solid;
+  - one source: the labels carry no source index ($\log_{10}D_L$, ...);
   - 50 % and 90 % contours, 1-d histograms on the diagonal, and the truth as black dashed lines.
 - **Upper right**, for channels A and E and two time ranges (the whole day; from 3 h before the first true merger to
   20 min after the last):
@@ -112,9 +123,12 @@ The figure contains:
   - bottom panel: h - h_inj with each method's median and 5-95 % band, against the grey ±1 sigma band of the noise
     (`noise.std(axis=-1)` of `components.npz`);
   - vertical dashed lines at the true merger times. The time axis is t - 24 960 000 s (= `TC_ABS`) in hours.
+  - one source: the two time ranges are those of the paper's Radler figure, from 3 h before to 20 min after the
+    true t_c (axis t - t_c in hours) and from 40 min before to 15 min after it (axis t - t_c in minutes).
 - **Legend and text**:
   - the method legend;
-  - "N overlapping sources";
+  - "N overlapping sources" (N > 1), or for one source "SBI + NIS ESS = x %", the Kish ESS of the NIS weights
+    over the number of NIS draws;
   - if Gibbs results exist: "MCMC ESS (of <n_post_samples> samples):" and per source k the value 100 / tau_k %,
     where tau_k is the largest autocorrelation time among source k's 9 parameters in `result.json`. If any of
     them is `null` (NaN, a constant chain) or not positive, the line reads "source k: n/a". This is the
@@ -230,7 +244,7 @@ Absolute timestamps in seconds of the 8640 samples of the fixed observation wind
 `mbhb_sbi.tokens._window_t_start(grid) + arange(grid.n_td) * grid.dt`, with `grid = mbhb_sbi.data.make_grid()`.
 It imports the mbhb_ns/JAX stack through `simulator.import_stack()`, which keeps the correct import order.
 
-### `recon_panels(fig, x_obs, h_inj, err, t_h, tcs_h, x0, x1, y_top, ph, pr, noise_std, sbi_med=None, fs=9) -> float`
+### `recon_panels(fig, x_obs, h_inj, err, t_h, tcs_h, x0, x1, y_top, ph, pr, noise_std, sbi_med=None, fs=9, windows=None) -> float`
 
 Draws the waveform panels (see above):
 
@@ -239,16 +253,19 @@ Draws the waveform panels (see above):
 - `t_h`: time axis in hours; `tcs_h`: true merger times in hours;
 - `x0`, `x1`, `y_top`: the placement; `ph`, `pr`: the heights of the signal and error panels;
 - `noise_std`: (2,);
-- `sbi_med`: (2, T) or `None`.
+- `sbi_med`: (2, T) or `None`;
+- `windows`: two `((lo, hi), unit, xlabel, title)`, `(lo, hi)` in hours on the `t_h` axis and `unit` the factor of
+  the shown axis (60 for minutes); `None` = the multi-source ranges (the whole day; first t_c - 3 h to last
+  t_c + 20 min) with the `XLAB_ABS` axis label.
 
 It adds the shared waveform legend and returns its lower edge (figure fraction).
 
-### `_label(c, k) -> str`
+### `_label(c, k=None) -> str`
 
 The LaTeX label of column `c` of source `k` in the comparison corner, for example `$\log_{10}\mathcal{M}_{c,1}$`,
-`$\eta_{2}$` and `$\Delta t_{c,1}\,[\mathrm{s}]$`.
+`$\eta_{2}$` and `$\Delta t_{c,1}\,[\mathrm{s}]$`; without a source index for `k=None` (`$\log_{10}\mathcal{M}_{c}$`).
 
-### `compare_figure(run_dir, gibbs_dir=None, recon=None, ns=None, ns_recon=None, out=None) -> Path`
+### `compare_figure(run_dir, gibbs_dir=None, recon=None, ns=None, ns_recon=None, out=None, refine_dir=None) -> Path`
 
 The `compare` mode. It returns the path written.
 
@@ -263,8 +280,8 @@ The CLI with the two subcommands.
 | `HERE` | `src/` (location of `mystyle.mplstyle`) |
 | `YEAR`, `HOUR` | `coordinates.SECONDS_PER_YEAR`, 3600.0 |
 | `C_SBI`, `C_POST`, `C_NS`, `C_DATA` | `#56B4E9` (sky blue), `#E69F00` (orange), `#D6336C` (magenta-red), `0.72` (grey) |
-| `STYLE` | contour/line styles: sbi solid 0.9, gibbs dashed 0.7, ns solid 0.9 |
-| `METHOD` | `key -> (label, colour, band alpha)`: SBI 0.55, `Gibbs (i-SIR)` 0.45, NS 0.35 |
+| `STYLE` | contour/line styles: sbi solid 0.9, gibbs and nis dashed 0.7, ns solid 0.9 |
+| `METHOD` | `key -> (label, colour, band alpha)`: SBI 0.55, `Gibbs (i-SIR)` 0.45, `SBI + NIS` 0.45, NS 0.35 |
 | `ORDER` | `[2, 3, 0, 1, 5, 6, 7, 9, 10]`: per-source corner order D_L, cos i, Mc, eta, t_c, lambda, sin b, a1, a2 |
 | `SHORT` | LaTeX stems for `_label` |
 | `TEXH` | `coordinates.TEX` with column 5 relabelled `$t_c$ [h]` |
@@ -296,8 +313,11 @@ Its overrides win over the file.
 
 ## Pitfalls
 
-- **`compare` needs `components.npz`.** It only works for the simulated multi-source data sets, and it takes the
-  truth from that file, not from `--truth`.
+- **`compare` needs `components.npz`.** It takes the truth and h_inj from that file, not from `--truth`.
+  `python src/data.py` writes it for every data set; for Radler only when `LDC1-1_MBHB_v2_FD_noiseless.hdf5` is
+  present (see [`data.py`](data.md)).
+- **Single-source smoke figures look broken.** With `--smoke`, refine.py's NIS has a few hundred draws and usually
+  an ESS of about 1, so "SBI + NIS" is a spike. This is expected; only the full run is meaningful.
 - **Gibbs without `result.json`.** If `<gibbs dir>/draws.npz` exists but `result.json` does not, the Gibbs draws
   are still plotted; the MCMC ESS text is left out, with a message.
 - **"n/a" in the ESS text** means an undefined autocorrelation time for that source (`null` in `result.json`).

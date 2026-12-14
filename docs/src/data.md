@@ -12,8 +12,8 @@ and the parameter derivations are described in [../data.md](../data.md).
 ## Usage
 
 ```bash
-python src/data.py --radler                       # data/radler/{x_obs_ours_1d.npy, z_true_1d.npy}
-python src/data.py --injections 100               # data/injections/injection_NNN/{x_obs.npy, z_true.npy, meta.json}
+python src/data.py --radler                       # data/radler/{x_obs_ours_1d.npy, z_true_1d.npy, components.npz}
+python src/data.py --injections 100               # data/injections/injection_NNN/{x_obs.npy, z_true.npy, meta.json, components.npz}
 python src/data.py --sources 2                    # data/two_source_ovl/{x_obs.npy, z_true.npy, components.npz, summary.json}
 python src/data.py --sources 3 --spacing 0.5      # data/three_source_ovl/...
 ```
@@ -38,6 +38,7 @@ or `data/` for `--radler` (and for `--sources` when `data/radler/z_true_1d.npy` 
 
 ```bash
 wget https://lisa-ldc.in2p3.fr/media/uploads/LDC1-1_MBHB_v2_FD.hdf5 -P data/
+wget https://lisa-ldc.in2p3.fr/media/uploads/LDC1-1_MBHB_v2_FD_noiseless.hdf5 -P data/     # only for data/radler/components.npz
 ```
 
 From Python (with `_FALCON_MBHB_DATA_ENV=1` set beforehand, see Pitfalls):
@@ -68,10 +69,12 @@ truths in the SSB frame, falcon column order of [`coordinates.py`](coordinates.m
 |---|---|---|
 | `data/radler/` | `x_obs_ours_1d.npy` | `(2, 8640)` float32, the whitened LDC window |
 | | `z_true_1d.npy` | `(11,)` **float32** (the paper's truth file is float32) |
+| | `components.npz` | `s` `(1, 2, 8640)` float32 (the LDC noiseless signal, whitened), `noise` = x_obs - s, `z_true` `(11,)` float64; only with the noiseless file |
 | `data/injections/` | `settings.json` | `seed`, `chunk`, `bounds` (11 x 2), `labels`, `config` (`"config_1src.yml"`), `n` |
 | `injection_NNN/` | `x_obs.npy` | `(2, 8640)` float32, clean + noise |
 | | `z_true.npy` | `(11,)` float64 |
 | | `meta.json` | `index`, `campaign_seed`, `parameter_seed`, `noise_seed`, `training_noise_seed`, `snr`, `z_true`, `labels` |
+| | `components.npz` | `s` `(1, 2, 8640)` float32 (clean), `noise` `(2, 8640)` float32, `z_true` `(11,)` float64 |
 | `<word>_source_<tag>/` | `x_obs.npy` | `(2, 8640)` float32 |
 | | `z_true.npy` | `(11 N,)` float64 |
 | | `components.npz` | `s` `(N, 2, 8640)` float32 (clean signals), `noise` `(2, 8640)` float32, `z_true` `(11 N,)` float64 |
@@ -96,9 +99,10 @@ reason (module docstring): the data must not depend on the GPU's floating-point 
 ### Skipping
 
 Every step first checks its outputs. `_skip(folder, names)` prints "... already exist; skipped (delete them to
-rebuild)" when all named files exist. Radler checks `x_obs_ours_1d.npy, z_true_1d.npy`; sources check `x_obs.npy,
-z_true.npy, components.npz` (not `summary.json`); injections check `x_obs.npy, z_true.npy, meta.json` per
-injection and build only the missing ones.
+rebuild)" when all named files exist. Radler checks `x_obs_ours_1d.npy, z_true_1d.npy`, and `components.npz`
+separately; sources check `x_obs.npy, z_true.npy, components.npz` (not `summary.json`); injections check
+`x_obs.npy, z_true.npy, meta.json, components.npz` per injection and build only the missing ones (an injection
+lacking only `components.npz` is recomputed and must reproduce its `x_obs.npy` bit for bit).
 
 ### `--radler` (`make_radler`)
 
@@ -108,6 +112,10 @@ injection and build only the missing ones.
 3. `z = C.ldc_params_to_z(window["params"])` (float64); saved as float32.
 4. The optimal SNR printed is computed from the float64 `z` with `simulator.pipeline(1).clean` and
    `exponent_scale` (about 390).
+5. `components.npz` (`_radler_components`, also when the observation already exists): `find_ldc_file(LDC_NOISELESS)`;
+   if missing, a note with the `wget` command and nothing else. Otherwise
+   `s = whiten_ldc_window(load_merger_window(noiseless))` (float32, the same window: both files share the time
+   stamps and `CoalescenceTime`), `noise = x_obs - s`, `z_true` from `z_true_1d.npy`.
 
 ### `--injections N` (`make_injections`)
 
@@ -128,7 +136,9 @@ injection and build only the missing ones.
 5. **Noise.** Per injection, independent of batching: `bp.noise(jax.random.PRNGKey(noise_seed), theta[i:i+1])[0]`
    (one key, a fixed one-row split), float32.
 6. `x = clean + noise` (float32). Non-finite values raise `RuntimeError`. Writes `x_obs.npy`, `z_true.npy`
-   (float64) and `meta.json` with the optimal SNR sqrt(sc |s|^2) of the float32 clean signal.
+   (float64), `meta.json` with the optimal SNR sqrt(sc |s|^2) of the float32 clean signal, and `components.npz`
+   (`s = clean[None]`, `noise`, `z_true`). For an injection that already has the first three files, `x` must equal
+   the stored `x_obs.npy` bit for bit (else `SystemExit`), and only `components.npz` is written.
 
 `training_noise_seed` is not used here; `scripts/pipeline.sh` passes it to falcon as `graph.x.simulator.seed` for
 that injection.
@@ -167,11 +177,11 @@ that injection.
 
 ### Radler
 
-**`find_ldc_file() -> Path | None`**: the first existing of `data/radler/LDC1-1_MBHB_v2_FD.hdf5`,
-`data/LDC1-1_MBHB_v2_FD.hdf5`.
+**`find_ldc_file(name: str = LDC_FILE) -> Path | None`**: the first existing of `data/radler/<name>`,
+`data/<name>` (`LDC_FILE` or `LDC_NOISELESS`).
 
-**`make_radler(out: Path = DATA / "radler") -> None`**: see above. `SystemExit` with the `wget` command when the
-LDC file is missing.
+**`make_radler(out: Path = DATA / "radler") -> None`**: see above: `_radler_observation` unless its two files exist
+(`SystemExit` with the `wget` command when the LDC file is missing), then `_radler_components`.
 
 ### Injections
 
