@@ -20,7 +20,13 @@ t_c1 <= ... <= t_cN, which is the run's ordered-simplex prior up to a constant.
      prior box or the t_c order), one of the K chosen by weight. This kernel leaves the conditional invariant for any
      proposal; the flow only sets the efficiency. During the first --refresh sweeps (burn-in) the current state is
      dropped from the candidates, which pulls chains started in the tails of q into the bulk;
+   * likelihood floor: a candidate whose log L is more than --ll-gap below the best of its K gets weight 0. Without
+     it a state far outside the flow's support (log q of order -1e5, from the reverse ODE) carries a weight L/q so
+     large that the chain never leaves it although its log L is 1e5 below the posterior (3src run: 6 of 512 chains);
    * phi0_k, psi_k drawn exactly from their grid conditional; h_k updated.
+   Trapped chains (joint log L = -sc |x - sum h|^2 / 2 more than max(--ll-gap, 10 MAD) below the median chain) are
+   restarted from a random healthy chain at the end of the burn-in, and dropped from the samples if they get trapped
+   after it (both counted in summary.txt).
 3. Outputs <run dir>/gibbs/ (or --out): block_<k>.pt, draws.npz (post-burn-in chain states as SSB z), result.json and
    summary.txt with the per-source block IS ESS, the i-SIR acceptance, split R-hat, autocorrelation times and the joint
    MCMC ESS = number of post-burn-in samples / max autocorrelation time (the final efficiency figure).
@@ -44,7 +50,8 @@ from refine import recipe as refine_recipe
 from report import log
 from run import DEV, Run
 
-DEFAULTS = dict(chains=512, K=8, sweeps=120, burn=20, refresh=10, grid=5760, ode_steps=64, seed=20261209)
+DEFAULTS = dict(chains=512, K=8, sweeps=120, burn=20, refresh=10, grid=5760, ode_steps=64, seed=20261209,
+                ll_gap=1000.0)
 BLOCK_SIMS, BLOCK_STEPS, BLOCK_MINUTES = 1_000_000, 400_000, 20
 
 
@@ -119,8 +126,14 @@ def cond(block, R_):
         return block["summ"]((R_ @ block["V"].T).float())
 
 
+def trapped(ll, gap):
+    """Chains whose joint log L lies more than max(gap, 10 MAD) below the median chain."""
+    med = np.median(ll)
+    return ll < med - max(gap, 10 * 1.4826 * np.median(np.abs(ll - med)))
+
+
 def gibbs(run_dir, out=None, *, chains, K, sweeps, burn, refresh, grid, ode_steps, seed, smoke=False, n_sims=None,
-          train_steps=None, train_minutes=None, reuse_flows=None):
+          train_steps=None, train_minutes=None, reuse_flows=None, ll_gap=DEFAULTS["ll_gap"]):
     t_all = time.time()
     run = Run(run_dir)
     n = run.n_sources
@@ -171,6 +184,8 @@ def gibbs(run_dir, out=None, *, chains, K, sweeps, burn, refresh, grid, ode_step
 
     hist_z, acc, t_sw = [], np.zeros((n, sweeps)), time.time()
     stuck = np.zeros((n, sweeps), int)           # updates where no candidate (current state included) had a finite weight
+    floored = np.zeros((n, sweeps), int)         # current states removed by the likelihood floor
+    ll_hist, n_reset = [], 0                     # joint log L of every chain per sweep; chains restarted after burn-in
     for it in range(sweeps):
         for k in range(n):
             b = blocks[k]
@@ -198,6 +213,11 @@ def gibbs(run_dir, out=None, *, chains, K, sweeps, burn, refresh, grid, ode_step
                 lwc = (ll[rows] + lp[rows] - lq.reshape(-1)[rows]).reshape(-1, K)
                 lwc = torch.where(torch.as_tensor(outb[rows], device=DEV).reshape(-1, K), -torch.inf, lwc)
                 lwc = torch.nan_to_num(lwc, nan=-torch.inf, posinf=-torch.inf)   # a NaN / +inf weight: candidate out
+                llc = torch.nan_to_num(ll[rows].reshape(-1, K), nan=-torch.inf)  # likelihood floor (docstring)
+                best = torch.where(torch.isfinite(lwc), llc, -torch.inf).max(1, keepdim=True).values
+                low = (llc < best - ll_gap) & torch.isfinite(lwc)
+                floored[k, it] += int(low[:, 0].sum())
+                lwc = torch.where(low, -torch.inf, lwc)
                 if it < refresh:            # burn-in refresh: SIR among the fresh draws (unless all are outside)
                     fresh = torch.isfinite(lwc[:, 1:]).any(1)
                     lwc[:, 0] = torch.where(fresh, torch.full_like(lwc[:, 0], -torch.inf), lwc[:, 0])
@@ -212,20 +232,37 @@ def gibbs(run_dir, out=None, *, chains, K, sweeps, burn, refresh, grid, ode_step
             U, Z = Ufull[chosen], Zc[chosen]
             Hs[k] = BL.signal(Wsel, BL.sample_angles(Wsel, R_))
             acc[k, it] = float(np.mean(sel != 0))
+        r = xo[None] - sum(Hs)
+        llj = (-0.5 * BL.scale * (r * r).sum(1)).cpu().numpy()
+        del r
+        if it + 1 == burn:                       # end of burn-in: restart trapped chains from healthy ones
+            bad = trapped(llj, ll_gap)
+            if bad.any() and (~bad).any():
+                idx = np.flatnonzero(bad)
+                don = rng.choice(np.flatnonzero(~bad), len(idx))
+                log(f"end of burn-in: {len(idx)} trapped chain(s) (joint log L median {np.median(llj):.1f}, "
+                    f"trapped max {llj[idx].max():.1f}) restarted from healthy chains")
+                U[idx], Z[idx], llj[idx] = U[don], Z[don], llj[don]
+                ti, td = torch.as_tensor(idx, device=DEV), torch.as_tensor(don, device=DEV)
+                for j in range(n):
+                    Hs[j][ti] = Hs[j][td]
+                n_reset = len(idx)
+        ll_hist.append(llj)
         hist_z.append(Z[:, fc].copy())
         log(f"sweep {it + 1}/{sweeps}: acceptance " + " ".join(f"{a:.2f}" for a in acc[:, it])
             + f" ({(time.time() - t_sw) / (it + 1):.0f} s/sweep)"
             + (f"; {stuck[:, it].sum()} updates without a finite weight kept the current state"
-               if stuck[:, it].any() else ""))
+               if stuck[:, it].any() else "")
+            + (f"; likelihood floor moved {floored[:, it].sum()} chain state(s)" if floored[:, it].any() else ""))
     zchain = np.stack(hist_z)                                                           # (sweeps, chains, 9 N)
 
     # ---- block IS ESS of every flow at a few final states (the per-block NIS efficiency)
     n_is, n_states = (2000, 4) if not smoke else (200, 2)
-    n_states = min(n_states, chains)
+    states = np.flatnonzero(~trapped(ll_hist[-1], ll_gap))[:n_states]      # healthy final states only
     block_ess = []
     for k in range(n):
         b, vals = blocks[k], []
-        for c in range(n_states):
+        for c in map(int, states):
             R_ = (xo - sum(Hs[j][c] for j in range(n) if j != k))[None]
             with torch.no_grad():
                 Ub, lqb = F.sample_logq(b["flow"], cond(b, R_).expand(n_is, -1), ode_steps, seed + 31 * (k + 1) + c,
@@ -241,8 +278,14 @@ def gibbs(run_dir, out=None, *, chains, K, sweeps, burn, refresh, grid, ode_step
         block_ess.append(dict(source=k + 1, ess_pct_median=float(np.median([v["ess_pct"] for v in vals])), runs=vals))
         log(f"block IS ESS source {k + 1}: " + ", ".join(f"{v['ess_pct']:.1f}%" for v in vals))
 
-    # ---- chain diagnostics after burn-in
-    post = zchain[burn:]
+    # ---- chain diagnostics after burn-in, without the chains trapped after it
+    llh = np.stack(ll_hist)                                                             # (sweeps, chains)
+    keep = ~np.any([trapped(l, ll_gap) for l in llh[burn:]], axis=0)
+    if not keep.any():
+        keep[:] = True
+    if (~keep).any():
+        log(f"{int((~keep).sum())} chain(s) trapped after the burn-in left out of the samples and diagnostics")
+    post = zchain[burn:][:, keep]
     tau = np.array([R.autocorr_time(post[:, :, p]) for p in range(post.shape[2])])
     rhat = np.array([R.split_rhat(post[:, :, p]) for p in range(post.shape[2])])
     n_tot = post.shape[0] * post.shape[1]
@@ -258,12 +301,15 @@ def gibbs(run_dir, out=None, *, chains, K, sweeps, burn, refresh, grid, ode_step
                block_is_ess=block_ess, tau=dict(zip(names, tau.tolist())), rhat=dict(zip(names, rhat.tolist())),
                max_tau=max_tau, max_rhat=float(rhat[np.isfinite(rhat)].max()) if np.isfinite(rhat).any() else None,
                n_post_samples=int(n_tot), joint_mcmc_ess=joint_ess, joint_mcmc_ess_pct=100 * joint_ess / n_tot,
-               stuck_updates={f"source{k + 1}": int(stuck[k].sum()) for k in range(n)}, seconds=time.time() - t_all)
+               stuck_updates={f"source{k + 1}": int(stuck[k].sum()) for k in range(n)}, ll_gap=ll_gap,
+               floored_states={f"source{k + 1}": int(floored[k].sum()) for k in range(n)},
+               chains_restarted_at_burn_in=int(n_reset), chains_dropped_after_burn_in=int((~keep).sum()),
+               seconds=time.time() - t_all)
     zf = post.reshape(-1, post.shape[2])
     zfull = np.zeros((len(zf), 11 * n))
     zfull[:, fc] = zf
     np.savez_compressed(out / "draws.npz", samples=zf, z_ssb=zfull, parameter_names=np.array(names), chain=zchain,
-                        acceptance=acc, burn_in=burn)
+                        acceptance=acc, burn_in=burn, joint_logl=llh, kept_chains=keep)
     R.write_json(out / "result.json", res)
     lines = [f"Gibbs block sampling (one flow per source): {run.dir.name}",
              f"{n} sources, {chains} chains x {sweeps} sweeps (burn-in {burn}), K = {K} candidates per i-SIR update",
@@ -273,6 +319,8 @@ def gibbs(run_dir, out=None, *, chains, K, sweeps, burn, refresh, grid, ode_step
              (f"autocorrelation time: max {max_tau:.1f} sweeps ({names[int(np.nanargmax(tau))]}); " if ok.any() else
               f"autocorrelation time: undefined for all parameters (the chains did not move); ")
              + (f"split R-hat max {res['max_rhat']:.3f}" if res["max_rhat"] is not None else "split R-hat undefined"),
+             f"trapped chains: {n_reset} restarted at the end of the burn-in, {int((~keep).sum())} dropped after it; "
+             f"likelihood floor (gap {ll_gap:g}) moved {int(floored.sum())} chain state(s)",
              f"joint MCMC ESS: {joint_ess:.0f} of {n_tot} post-burn-in samples ({res['joint_mcmc_ess_pct']:.1f}%)",
              f"total {res['seconds'] / 60:.1f} min"]
     (out / "summary.txt").write_text("\n".join(lines) + "\n")
@@ -296,7 +344,7 @@ def main(argv=None):
         a.chains, a.K, a.sweeps, a.burn = min(a.chains, 32), min(a.K, 4), min(a.sweeps, 4), 1
     gibbs(a.run_dir, a.out, chains=a.chains, K=a.K, sweeps=a.sweeps, burn=a.burn, refresh=min(a.refresh, a.burn),
           grid=a.grid, ode_steps=a.ode_steps, seed=a.seed, smoke=a.smoke, n_sims=a.n_sims, train_steps=a.train_steps,
-          train_minutes=a.train_minutes, reuse_flows=a.reuse_flows)
+          train_minutes=a.train_minutes, reuse_flows=a.reuse_flows, ll_gap=a.ll_gap)
 
 
 if __name__ == "__main__":

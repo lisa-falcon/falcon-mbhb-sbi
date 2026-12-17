@@ -28,7 +28,9 @@
 #   OVERRIDES       falcon config overrides, e.g. "graph.z.estimator.max_rounds=50"
 #   SMOKE           1 = plumbing test of every stage: TIMEOUT 900, refine.py --smoke / gibbs.py --smoke, small recon
 #   EXISTING_RUN    a finished falcon run directory: skip stages 0-1 and run the rest on it
+#   EXISTING_RUN_JOB  Slurm job id of a training job (SKIP_POST=1): EXISTING_RUN = its run directory in OUTPUT_BASE
 #   SKIP_POST       1 = stop after falcon training
+#   MAX_RESUMES     relaunches of a crashed falcon training on its per-round checkpoints (3); RESUME_MIN_LEFT (300 s)
 #   GIBBS_ARGS      extra src/gibbs.py arguments (e.g. "--sweeps 300 --burn 50", "--reuse-flows <dir>")
 #   COMPARE_ARGS    extra src/plot.py compare arguments (e.g. "--ns ns.npz --ns-recon ns_recon.npz")
 #   LAYOUT          1gpu | 2gpu (2gpu: train + proposal on one GPU, simulators + tokenizer on the other)
@@ -79,6 +81,10 @@ if [ "${LOCAL_12GB:-0}" = "1" ]; then
     export REFINE_SIM_CHUNK="${REFINE_SIM_CHUNK:-64}" REFINE_EIGH_CPU="${REFINE_EIGH_CPU:-1}"
 fi
 
+if [ -n "${EXISTING_RUN_JOB:-}" ] && [ -z "${EXISTING_RUN:-}" ]; then
+    EXISTING_RUN="$(ls -d "$OUTPUT_BASE"/*-"$EXISTING_RUN_JOB"-* 2>/dev/null | tail -1)"
+    [ -n "$EXISTING_RUN" ] || { echo "FATAL: no run directory of Slurm job $EXISTING_RUN_JOB in $OUTPUT_BASE" >&2; exit 1; }
+fi
 if [ -n "${EXISTING_RUN:-}" ]; then
     RUNDIR="$EXISTING_RUN"; [[ "$RUNDIR" = /* ]] || RUNDIR="$REPO/$RUNDIR"
     ls "$RUNDIR"/samples/posterior/*.npz >/dev/null 2>&1 || {
@@ -154,11 +160,35 @@ graph.s.ray.num_sample_gpus=0.34 graph.x.ray.num_sample_gpus=0.33 graph.tokens.r
         [ -n "$FALCON_PID" ] && kill -INT "$FALCON_PID" 2>/dev/null
     }
     trap graceful INT TERM USR1
-    # shellcheck disable=SC2086
-    "$PY" -m falcon.cli launch --no-interactive -c "$RUNDIR/config_frozen.yml" -o "$RUNDIR" --timeout "$TIMEOUT" $OVERRIDES &
-    FALCON_PID=$!
-    while kill -0 "$FALCON_PID" 2>/dev/null; do sleep 15; done    # poll: a trap would make `wait` return early
-    wait "$FALCON_PID"; FALCON_STATUS=$?
+    # Auto-resume: falcon writes graph/<node>/best_state.npz after every round that changed it, and a launch on the
+    # same run directory continues from it (a fresh buffer is drawn from the saved proposals). A crashed launch (e.g.
+    # CUDA OOM) is relaunched in this job with the training time left, at most MAX_RESUMES times.
+    DEADLINE=$(( $(date +%s) + TIMEOUT )); TRY=0
+    has_ckpt() { ls "$RUNDIR"/graph/z*/best_state.npz >/dev/null 2>&1; }
+    while :; do
+        left=$(( DEADLINE - $(date +%s) ))
+        # shellcheck disable=SC2086
+        "$PY" -m falcon.cli launch --no-interactive -c "$RUNDIR/config_frozen.yml" -o "$RUNDIR" --timeout "$left" $OVERRIDES &
+        FALCON_PID=$!
+        while kill -0 "$FALCON_PID" 2>/dev/null; do sleep 15; done    # poll: a trap would make `wait` return early
+        wait "$FALCON_PID"; FALCON_STATUS=$?
+        [ "$FALCON_STATUS" -eq 0 ] && break
+        left=$(( DEADLINE - $(date +%s) ))
+        if [ "$STOPPED" = "1" ] || ! has_ckpt || [ "$TRY" -ge "${MAX_RESUMES:-3}" ] || [ "$left" -lt "${RESUME_MIN_LEFT:-300}" ]; then
+            break
+        fi
+        TRY=$((TRY + 1))
+        echo "[$(stamp)] AUTO-RESUME $TRY/${MAX_RESUMES:-3}: falcon exited with status $FALCON_STATUS; relaunching on" \
+             "the per-round checkpoints with ${left}s of training left"
+        export RAY_TMPDIR="/tmp/r${SLURM_JOB_ID:-$$}_$TRY"; mkdir -p "$RAY_TMPDIR"
+        sleep 30                                                       # let the crashed actors release the GPU
+        [ "$STOPPED" = "1" ] && break
+    done
+    # training stopped without posterior samples (e.g. a stop signal after a crash): sample from the checkpoints
+    if ! ls "$RUNDIR"/samples/posterior/*.npz >/dev/null 2>&1 && has_ckpt; then
+        echo "[$(stamp)] no posterior samples after training: sampling from the checkpoints"
+        "$PY" -m falcon.cli sample posterior -c "$RUNDIR/config_frozen.yml" -o "$RUNDIR" $OVERRIDES && FALCON_STATUS=0
+    fi
     trap - INT TERM USR1
     echo "[$(stamp)] falcon exited with status $FALCON_STATUS; posterior files: $(ls "$RUNDIR"/samples/posterior/*.npz 2>/dev/null | wc -l)"
     grep -ah "ACCEPTED\|REJECTED" "$RUNDIR"/graph/z*/train/output.log 2>/dev/null | tail -3 | sed 's/^/    /'

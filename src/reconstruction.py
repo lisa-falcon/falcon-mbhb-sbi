@@ -10,7 +10,9 @@ of the final NIS (<refine dir>/nis_weights.npz) resampled according to their wei
 (phi0, psi), marginalised in the posterior, is drawn from its grid conditional given the data and the other sources'
 signals: one sequential pass (source k given the sources before it), then --sweeps Gibbs sweeps over the angle pairs
 (none for one source). Writes <run dir>/recon.npz with the 5/50/95% pointwise quantiles of h ('<method>_h_q') and of
-h - h_inj ('<method>_err_q'; h_inj = the injected clean signals of the data set's components.npz, see data.py).
+h - h_inj ('<method>_err_q'; h_inj = the injected clean signals of the data set's components.npz, see data.py), and
+the pointwise minimum and maximum of h ('<method>_h_range', shape (2, 2, T)) and the 1/2/3 sigma percentiles
+(SIGMA_PCT, '<method>_h_sig', shape (7, 2, T)).
 """
 from __future__ import annotations
 
@@ -53,6 +55,9 @@ def nis_draws(refine_dir, n, seed):
         return None
     idx = np.random.default_rng(seed).choice(len(w), n, p=w)
     return C.full_rows(np.asarray(d["samples"], float)[idx])
+
+
+SIGMA_PCT = [0.135, 2.275, 15.865, 50.0, 84.135, 97.725, 99.865]   # pointwise 1/2/3 sigma bands ('<method>_h_sig')
 
 
 def reconstruct(run_dir, gibbs_dir=None, methods=None, n=500, grid=1440, sweeps=3, batch=50,
@@ -104,6 +109,8 @@ def reconstruct(run_dir, gibbs_dir=None, methods=None, n=500, grid=1440, sweeps=
         H = H.reshape(len(H), 2, T)
         res[f"{m}_h_q"] = np.percentile(H, [5, 50, 95], axis=0).astype(np.float32)
         res[f"{m}_err_q"] = np.percentile(H - h_inj[None], [5, 50, 95], axis=0).astype(np.float32)
+        res[f"{m}_h_range"] = np.stack([H.min(0), H.max(0)]).astype(np.float32)       # pointwise min / max
+        res[f"{m}_h_sig"] = np.percentile(H, SIGMA_PCT, axis=0).astype(np.float32)    # 3, 2, 1 sigma, median, 1, 2, 3
         log(f"{m}: {len(Z)} draws in {time.time() - t0:.0f} s; mean |h - h_inj|^2 = "
             f"{np.mean(np.sum((H - h_inj[None]) ** 2, (1, 2))):.2f}")
     dest = Path(out or run.dir / "recon.npz")

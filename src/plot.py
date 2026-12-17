@@ -293,7 +293,9 @@ def _label(c, k=None):
     return "$" + lab + (r"\,[\mathrm{s}]" if c == 5 else "") + "$"
 
 
-def compare_figure(run_dir, gibbs_dir=None, recon=None, ns=None, ns_recon=None, out=None, refine_dir=None):
+def compare_figure(run_dir, gibbs_dir=None, recon=None, ns=None, ns_recon=None, out=None, refine_dir=None,
+                   params=None):
+    """params: per-source parameter names (coordinates.LABELS) for the corner, default all nine (ORDER)."""
     import json
     from run import Run
     paper_style()
@@ -331,12 +333,13 @@ def compare_figure(run_dir, gibbs_dir=None, recon=None, ns=None, ns_recon=None, 
         shown.append((key, zz, ww))
     tt = truth.copy()
     tt[[11 * k + 5 for k in range(n)]] = 0.0
-    cols = [11 * k + c for k in range(n) for c in ORDER]
+    order = ORDER if not params else [C.LABELS.index(p) for p in params]
+    cols = [11 * k + c for k in range(n) for c in order]
     D = len(cols)
     side = 12.0 if n <= 2 else 16.0
     fig = plt.figure(figsize=(side, side))
     left, bottom, size = 0.05, 0.045, 0.94 / D
-    corner_grid(fig, shown, tt, cols, [_label(c, k + 1 if n > 1 else None) for k in range(n) for c in ORDER],
+    corner_grid(fig, shown, tt, cols, [_label(c, k + 1 if n > 1 else None) for k in range(n) for c in order],
                 (left, bottom, size))
     # waveform reconstruction (upper right)
     x_obs, h_inj = sig.sum(0) + noise, sig.sum(0)
@@ -520,6 +523,8 @@ def main(argv=None):
     c.add_argument("--ns", default=None, help="nested-sampling samples (optional)")
     c.add_argument("--ns-recon", default=None, help="NS waveform quantiles .npz ('bands', 5/50/95%%)")
     c.add_argument("--out", default=None, help="default <run dir>/compare_<N>src.png")
+    c.add_argument("--params", default=None, help="comma-separated per-source parameters for the corner, e.g. "
+                                                  "log10_Mc,cos_iota,lambda,sin_beta (default all nine)")
     r = sub.add_parser("report", help="one PDF of all injection runs: ESS against SNR, table, every final figure")
     r.add_argument("--runs", required=True, help="the folder of the injection runs (OUTPUT_BASE)")
     r.add_argument("--out", default=None, help="default <runs>/report.pdf")
@@ -529,7 +534,8 @@ def main(argv=None):
     elif a.what == "report":
         injection_report(a.runs, a.out)
     else:
-        compare_figure(a.run_dir, a.gibbs_dir, a.recon, a.ns, a.ns_recon, a.out, a.refine_dir)
+        compare_figure(a.run_dir, a.gibbs_dir, a.recon, a.ns, a.ns_recon, a.out, a.refine_dir,
+                       a.params.split(",") if a.params else None)
 
 
 if __name__ == "__main__":
