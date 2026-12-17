@@ -12,10 +12,16 @@ Frames. Columns 5-8 (t_c, lambda, sin_beta, psi) are SSB coordinates or LISA-fra
 are trained in the L-frame by default (the sky reflections of LISA share one t_L there); truths, reports and the
 likelihood use the SSB frame. ``lframe_to_ssb_z`` / ``ssb_to_lframe_z`` convert (lisabeta's formulas, ported; constellation phase 0).
 
-Multi-source runs train one estimator node per source ("distributed"). The sources are ordered by t_c through a
-reparameterisation, so that every node's prior is independent of the others:
-    node 1: column 5 = t_c1;  node k > 1: column 5 = v_k in [0, 1],  t_ck = t_c(k-1) + v_k (hi - t_c(k-1)).
-``chain_to_joint`` / ``joint_to_chain`` convert between the per-node blocks and the joint (rows, 11 N) z.
+Multi-source runs train one estimator node per source ("distributed"). The sources are labelled by t_c order, in
+one of two parameterisations of column 5 (graph.s.simulator.tc_param):
+    absolute (default of the configs): node k column 5 = t_ck itself, every node prior uniform on [lo, hi]; the order
+        t_c1 <= ... <= t_cN is imposed by falcon's latent constraint (priors.OrderedTc: draws out of order are dropped
+        before simulation), so no node's variables depend on another node's.
+    chain (runs before 2026-12-17): node 1 column 5 = t_c1; node k > 1 column 5 = v_k in [0, 1],
+        t_ck = t_c(k-1) + v_k (hi - t_c(k-1)). The nodes' variables are coupled: v_k's posterior is that of t_ck
+        smeared by t_c(k-1)'s, and independent per-node draws rebuild t_ck too broad.
+``blocks_to_joint`` / ``joint_to_blocks`` convert between the per-node blocks and the joint (rows, 11 N) z
+(``chain_to_joint`` / ``joint_to_chain`` for the chain parameterisation).
 
 The bridge to mbhb_ns (the physics package of blackjax-mbhb), ``z_to_theta11`` / ``theta11_to_z``, is the only place
 where its conventions appear: (psi, iota) -> (-psi, pi - iota), phi_c shifted by PHASE_ANCHOR, t_c anchored at TC_ABS.
@@ -39,6 +45,7 @@ PHASE_ANCHOR = 0.758773                              # falcon phi0 = mbhb_ns phi
 CONSTELLATION_PHASE = 0.0                            # L-frame convention
 TC_RANGE = (-6.0 * HOUR_YR, 6.0 * HOUR_YR)           # the t_c prior of every config: +/- 6 h
 FRAMES = ("lframe", "ssb")
+TC_PARAMS = ("absolute", "chain")
 
 
 # ---------------------------------------------------------------------------------------------- column helpers
@@ -194,6 +201,35 @@ def joint_to_chain(z, tc_range=TC_RANGE) -> list:
             raise ValueError(f"t_c of source {k + 1} is before source {k}: not an ordered joint z")
         blocks[k][:, TC_COL] = (tcs[k] - tcs[k - 1]) / (hi - tcs[k - 1])
     return blocks
+
+
+def blocks_to_joint(blocks, tc_param: str = "chain", tc_range=TC_RANGE) -> np.ndarray:
+    """Per-node blocks -> joint (rows, 11 N) z with absolute t_c (float64), for either t_c parameterisation."""
+    if tc_param == "chain":
+        return chain_to_joint(blocks, tc_range)
+    if tc_param != "absolute":
+        raise ValueError(f"tc_param must be one of {TC_PARAMS}, got {tc_param!r}")
+    blocks = [np.atleast_2d(np.asarray(b, dtype=np.float64)) for b in blocks]
+    for b in blocks:
+        if b.shape[1] != N_COLS:
+            raise ValueError(f"each source block must have {N_COLS} columns, got {b.shape}")
+    return np.concatenate(blocks, axis=1)
+
+
+def joint_to_blocks(z, tc_param: str = "chain", tc_range=TC_RANGE) -> list:
+    """Inverse of blocks_to_joint (absolute: no order check; the prior/likelihood code masks unordered rows)."""
+    if tc_param == "chain":
+        return joint_to_chain(z, tc_range)
+    if tc_param != "absolute":
+        raise ValueError(f"tc_param must be one of {TC_PARAMS}, got {tc_param!r}")
+    return [b.copy() for b in split_sources(np.asarray(z, dtype=np.float64))]
+
+
+def tc_ordered(z) -> np.ndarray:
+    """(rows,) True where the joint z (rows, 11 N) has t_c1 <= ... <= t_cN."""
+    z = np.atleast_2d(np.asarray(z))
+    tc = z[:, TC_COL::N_COLS]
+    return (np.diff(tc, axis=1) >= 0).all(1)
 
 
 # ---------------------------------------------------------------------------------------------- mbhb_ns bridge

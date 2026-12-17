@@ -182,6 +182,11 @@ locally, run single ones.
   in the same job on these checkpoints with the training time left (`MAX_RESUMES`, default 3).
 - **Training and post stages in separate jobs.** `SKIP_POST=1` stops after training; a second job with
   `EXISTING_RUN_JOB=<training job id>` (and `--dependency=afterok:<id>`) runs the rest on that run.
+- **Multi-source t_c labelling.** `config_2src.yml` / `config_3src.yml` give every node its own absolute t_c
+  (`graph.s.simulator.tc_param: absolute`, plain uniform prior) and keep the sources in merger order with the
+  top-level `constraint: priors.OrderedTc` (falcon drops latent draws out of order before simulating). Runs before
+  2026-12-17 used `tc_param: chain` (node k learns v_k, t_ck = t_c(k-1) + v_k (6 h - t_c(k-1))); they still load,
+  plot and run Gibbs unchanged. Needs falcon with `DeployedGraph(constraint=...)` (`~/falcon-mbhb-sbi-ev/falcon`).
 - **Outputs.** All outputs go to `output/`: one folder per run (with its training config `config_frozen.yml`),
   `output/injections/`, and the Slurm logs in `output/slurm/`. `OUTPUT_BASE` moves the runs to another disk.
 

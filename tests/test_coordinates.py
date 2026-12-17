@@ -80,3 +80,16 @@ def test_frame_conversion_matches_lisabeta():
         a = ours(t, lam, beta, psi, 0.0)
         b = theirs(t, lam, beta, psi, constellation_ini_phase=0.0)
         assert all(np.array_equal(x, y) for x, y in zip(a, b))
+
+
+def test_absolute_blocks_roundtrip():
+    rng = np.random.default_rng(3)
+    for n in (2, 3):
+        z = rng.normal(size=(50, 11 * n))
+        blocks = C.joint_to_blocks(z, "absolute")
+        assert len(blocks) == n
+        assert np.array_equal(C.blocks_to_joint(blocks, "absolute"), z)
+        tc = z[:, C.TC_COL::C.N_COLS]
+        assert np.array_equal(C.tc_ordered(z), (np.diff(tc, axis=1) >= 0).all(1))
+    with pytest.raises(ValueError):
+        C.blocks_to_joint([z[:, :11]], "nope")

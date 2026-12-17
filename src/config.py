@@ -19,6 +19,8 @@ Changes (the model and its settings stay those of SRC):
 * --observed / env OBSERVED: graph.x.observed (an injection's x_obs.npy);  --noise-seed / env NOISE_SEED:
   graph.x.simulator.seed (an injection's own training-noise seed)
 * ray.init.include_dashboard = false
+* N sources: checks that the t_c labelling is consistent -- graph.s.simulator.tc_param "absolute" (every node's
+  column 5 = its own t_c) needs the top-level constraint priors.OrderedTc over all nodes; "chain" (older runs) none
 """
 from __future__ import annotations
 
@@ -99,11 +101,37 @@ def fast_estimator(est: dict, *, cuda_graph=True, embed_bf16=False, ladder_exact
     svd[0]["_target_"] = "model.FastDynamicSVD"
 
 
+def check_tc_labelling(cfg: dict) -> str:
+    """Multi-source: the t_c parameterisation of the nodes and falcon's latent constraint must agree."""
+    graph = cfg["graph"]
+    nodes = estimator_nodes(graph)
+    if len(nodes) == 1:
+        return ""
+    tc_param = str(graph["s"]["simulator"].get("tc_param", "chain"))
+    con = cfg.get("constraint")
+    if tc_param == "absolute":
+        if not con or con.get("_target_") != "priors.OrderedTc" or list(con.get("nodes", [])) != nodes:
+            raise ValueError(f"tc_param absolute needs `constraint: {{_target_: priors.OrderedTc, nodes: {nodes}}}`"
+                             f" (got {con})")
+        for n in nodes:
+            if "min_of" in graph[n]["simulator"]:
+                raise ValueError(f"tc_param absolute: node {n} must have the plain uniform t_c prior (no min_of)")
+    elif tc_param == "chain":
+        if con:
+            raise ValueError("tc_param chain (v_k columns) must not have a t_c order constraint")
+    else:
+        raise ValueError(f"graph.s.simulator.tc_param must be absolute or chain, got {tc_param!r}")
+    return f"t_c labelling {tc_param}" + (" + OrderedTc constraint" if con else "")
+
+
 def derive(cfg: dict, *, frame=None, sim_actors=None, observed=None, noise_seed=None, **fast) -> tuple:
     """(training config, list of changes); ``cfg`` is not modified. ``fast``: arguments of fast_estimator."""
     cfg = copy.deepcopy(cfg)
     graph = cfg["graph"]
     changes = [apply_frame(cfg, frame)]
+    tc = check_tc_labelling(cfg)
+    if tc:
+        changes.append(tc)
     nodes = estimator_nodes(graph)
     for name in nodes:
         fast_estimator(graph[name]["estimator"], **fast)

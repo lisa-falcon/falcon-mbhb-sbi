@@ -3,15 +3,20 @@
 Every prior maps a standard-normal latent u (the space the falcon flows live in) to the 11-column parameters z of
 coordinates.py; N(u; 0, I) is the prior density in the latent, which is what the importance weights use.
 
-Multi-source runs ("distributed": one estimator node per source) order the sources by t_c:
+Multi-source runs ("distributed": one estimator node per source) label the sources by t_c order; the joint prior of
+(t_c1 .. t_cN) is uniform on the ordered simplex lo <= t_c1 <= ... <= t_cN <= hi. Two parameterisations
+(graph.s.simulator.tc_param, coordinates.py):
+  absolute (current configs): every node prior is the plain single-source Product (t_ck uniform on [lo, hi]) and the
+      order is the falcon latent constraint ``OrderedTc`` (draws out of order are dropped before simulation). The
+      nodes' variables are not coupled, so each node learns the marginal posterior of its own t_ck.
+  chain (older runs):
     node z1:  t_c1 ~ min of N uniforms on [lo, hi]                       (MinUniformProduct, m = N)
     node zk:  v_k  ~ min of (N - k + 1) uniforms on [0, 1]               (MinUniformProduct; m = 1 is Product)
     t_ck = t_c(k-1) + v_k (hi - t_c(k-1))                                (coordinates.chain_to_joint)
-Given t_c(k-1), the N - k + 1 later mergers are i.i.d. uniform on [t_c(k-1), hi] and t_ck is their minimum, so the
-joint prior of (t_c1 .. t_cN) is uniform on the ordered simplex lo <= t_c1 <= ... <= t_cN <= hi, while every node's
-prior is independent of the others (as falcon requires of estimator nodes).
+  Every node prior is independent, but v_k is a function of t_ck AND t_c(k-1): the product of the node marginals
+  (falcon's posterior draws) loses the strong t_c(k-1)-v_k posterior correlation and rebuilds t_ck too broad.
 
-``ChainPrior`` joins the node priors into the joint latent [u_1 | ... | u_N] <-> joint (rows, 11 N) z, and
+``ChainPrior`` joins the node priors (either parameterisation) into the joint latent [u_1 | ... | u_N] <-> joint (rows, 11 N) z, and
 ``block_product_prior`` is the prior the Gibbs sampler moves in: N independent copies of source 1's single-source
 prior (t_c uniform), restricted to t_c1 <= ... <= t_cN (the same ordered-simplex prior up to a constant).
 """
@@ -78,6 +83,26 @@ class MinUniformProduct(Product):
         return self._warp(torch.as_tensor(super().simulate_batch(batch_size))).numpy()
 
 
+class OrderedTc:
+    """falcon latent constraint (top-level ``constraint:`` of a config): keep t_c(node 1) <= ... <= t_c(node N).
+
+        constraint: {_target_: priors.OrderedTc, nodes: [z1, z2, z3], column: 5}
+
+    Called by falcon's driver with {node: values (n, 11)}; returns the (n,) mask of ordered rows.
+    """
+
+    def __init__(self, nodes, column: int = C.TC_COL):
+        self.nodes = [str(n) for n in nodes]
+        if len(self.nodes) < 2:
+            raise ValueError("OrderedTc needs at least two nodes")
+        self.column = int(column)
+
+    def __call__(self, values: dict) -> np.ndarray:
+        tc = np.stack([np.asarray(values[n], dtype=np.float64).reshape(len(values[n]), -1)[:, self.column]
+                       for n in self.nodes], axis=1)
+        return (np.diff(tc, axis=1) >= 0).all(1)
+
+
 def from_spec(spec: dict):
     """A prior from its config entry (graph.<node>.simulator: _target_ + arguments) -> (prior, arguments)."""
     pz = dict(spec)
@@ -97,13 +122,15 @@ class ChainPrior:
     """The joint (9 N-dim latent <-> (rows, 11 N) z) view of a multi-source run with nodes z1..zN.
 
     Latent u = [u_1 | ... | u_N], each node's own N(0, I) latent, so N(u; 0, I) is still the prior of u.
-    forward(): each node prior maps its block, then chain_to_joint gives absolute, ordered t_c; inverse() undoes it.
+    forward(): each node prior maps its block, then blocks_to_joint gives absolute t_c; inverse() undoes it. With
+    tc_param "absolute" the t_c order is not enforced here (callers mask unordered rows: coordinates.tc_ordered).
     """
 
-    def __init__(self, priors, tc_range=C.TC_RANGE):
+    def __init__(self, priors, tc_range=C.TC_RANGE, tc_param: str = "chain"):
         self.priors = list(priors)
         self.dims = [p.param_dim for p in self.priors]
         self.tc_range = tuple(float(v) for v in tc_range)
+        self.tc_param = str(tc_param)
 
     @property
     def param_dim(self):
@@ -115,10 +142,10 @@ class ChainPrior:
         for p, d in zip(self.priors, self.dims):
             blocks.append(np.asarray(p.forward(u[..., i:i + d], mode=mode), dtype=np.float64))
             i += d
-        return torch.as_tensor(C.chain_to_joint(blocks, self.tc_range))
+        return torch.as_tensor(C.blocks_to_joint(blocks, self.tc_param, self.tc_range))
 
     def inverse(self, x, mode="standard_normal"):
-        blocks = C.joint_to_chain(np.asarray(x, dtype=np.float64), self.tc_range)
+        blocks = C.joint_to_blocks(np.asarray(x, dtype=np.float64), self.tc_param, self.tc_range)
         return torch.cat([torch.as_tensor(p.inverse(torch.as_tensor(b), mode=mode))
                           for p, b in zip(self.priors, blocks)], -1)
 

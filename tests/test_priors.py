@@ -1,4 +1,4 @@
-"""priors.py: the min-of-uniforms node prior and the joint chain prior of the multi-source configs."""
+"""priors.py: the node priors, the OrderedTc constraint and the joint prior of the multi-source configs."""
 import numpy as np
 import pytest
 import torch
@@ -31,20 +31,54 @@ def test_min_uniform_roundtrip():
     assert torch.allclose(back, u, atol=1e-6)
 
 
-@pytest.mark.parametrize("name,n", [("config_2src.yml", 2), ("config_3src.yml", 3)])
-def test_chain_prior(name, n):
-    cp = priors.ChainPrior(_node_priors(name))
-    assert cp.param_dim == 9 * n
-    torch.manual_seed(1)
-    u = torch.randn(100_000, cp.param_dim, dtype=torch.float64)
-    z = cp.forward(u).numpy()
-    assert z.shape == (len(u), 11 * n)
-    tc = z[:, [11 * k + C.TC_COL for k in range(n)]]
+def _graph(name):
+    return yaml.safe_load((REPO / name).read_text())
+
+
+def _check_ordered_uniform(tc, n):
     lo, hi = C.TC_RANGE
     assert np.all(np.diff(tc, axis=1) >= 0) and tc.min() >= lo and tc.max() <= hi
     # ordered uniforms on [lo, hi]: E[t_(k)] = lo + (hi - lo) k / (N + 1)
     expect = lo + (hi - lo) * np.arange(1, n + 1) / (n + 1)
     assert np.allclose(tc.mean(0), expect, atol=0.01 * (hi - lo))
+
+
+@pytest.mark.parametrize("name,n", [("config_2src.yml", 2), ("config_3src.yml", 3)])
+def test_absolute_prior_with_constraint(name, n):
+    """Current configs: plain node priors + falcon's OrderedTc constraint = uniform on the ordered simplex."""
+    cfg = _graph(name)
+    assert cfg["graph"]["s"]["simulator"]["tc_param"] == "absolute"
+    con = priors.OrderedTc(**{k: v for k, v in cfg["constraint"].items() if k != "_target_"})
+    node_priors = _node_priors(name)
+    cp = priors.ChainPrior(node_priors, tc_param="absolute")
+    assert cp.param_dim == 9 * n
+    torch.manual_seed(1)
+    u = torch.randn(300_000, cp.param_dim, dtype=torch.float64)
+    z = cp.forward(u).numpy()
+    assert z.shape == (len(u), 11 * n)
+    keep = con({node: z[:, 11 * k:11 * k + 11] for k, node in enumerate(con.nodes)})
+    assert np.array_equal(keep, C.tc_ordered(z))
+    assert abs(keep.mean() - 1 / np.prod(np.arange(1, n + 1))) < 0.01        # 1 / N! of the product prior
+    _check_ordered_uniform(z[keep][:, [11 * k + C.TC_COL for k in range(n)]], n)
+    back = cp.inverse(z[:2000]).numpy()
+    assert np.allclose(back, u[:2000].numpy(), atol=1e-5)
+
+
+@pytest.mark.parametrize("n", [2, 3])
+def test_chain_prior(n):
+    """Older runs: MinUniformProduct node priors with v_k columns (tc_param chain) give the same joint prior."""
+    one = _graph("config_2src.yml")["graph"]["z1"]["simulator"]["priors"]
+    node_priors = []
+    for k in range(n):
+        p = [list(q) for q in one]
+        if k > 0:
+            p[C.TC_COL] = ["uniform", 0.0, 1.0]
+        node_priors.append(priors.MinUniformProduct(priors=p, marginalize=[4, 8], min_of=[[C.TC_COL, n - k]]))
+    cp = priors.ChainPrior(node_priors)
+    torch.manual_seed(1)
+    u = torch.randn(100_000, cp.param_dim, dtype=torch.float64)
+    z = cp.forward(u).numpy()
+    _check_ordered_uniform(z[:, [11 * k + C.TC_COL for k in range(n)]], n)
     back = cp.inverse(z[:2000]).numpy()
     assert np.allclose(back, u[:2000].numpy(), atol=1e-5)
 

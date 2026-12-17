@@ -48,3 +48,23 @@ def test_single_source_prior_box():
     assert spec["marginalize"] == [4, 8]
     b = np.array([p[1:3] for p in spec["priors"]], float)
     assert np.allclose(b[C.TC_COL], C.TC_RANGE)
+
+
+def test_tc_labelling_check():
+    import copy
+    cfg = yaml.safe_load((REPO / "config_3src.yml").read_text())
+    assert "absolute" in config.check_tc_labelling(cfg)
+    bad = copy.deepcopy(cfg)
+    del bad["constraint"]
+    with pytest.raises(ValueError):
+        config.check_tc_labelling(bad)
+    bad = copy.deepcopy(cfg)
+    bad["constraint"]["nodes"] = ["z1", "z2"]
+    with pytest.raises(ValueError):
+        config.check_tc_labelling(bad)
+    old = copy.deepcopy(cfg)
+    old["graph"]["s"]["simulator"]["tc_param"] = "chain"
+    with pytest.raises(ValueError):                    # chain must not carry the order constraint
+        config.check_tc_labelling(old)
+    del old["constraint"]
+    assert "chain" in config.check_tc_labelling(old)

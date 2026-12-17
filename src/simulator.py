@@ -257,14 +257,18 @@ class CleanSignalLframe(CleanSignal):
 
 
 class CleanSignalChain(CleanSignal):
-    """Sum of the clean signals of N sources given as per-node blocks z1 (t_c1), z2 (v_2), ... (coordinates.py)."""
+    """Sum of the clean signals of N sources given as per-node blocks z1, z2, ... (coordinates.py): column 5 is the
+    absolute t_ck (tc_param "absolute") or the chain variable v_k (tc_param "chain", the default of older runs)."""
 
-    def __init__(self, tc_range=C.TC_RANGE, **kwargs):
+    def __init__(self, tc_range=C.TC_RANGE, tc_param: str = "chain", **kwargs):
         super().__init__(**kwargs)
         self.tc_range = tuple(float(v) for v in tc_range)
+        if tc_param not in C.TC_PARAMS:
+            raise ValueError(f"tc_param must be one of {C.TC_PARAMS}, got {tc_param!r}")
+        self.tc_param = tc_param
 
     def simulate_batch(self, batch_size: int, *zs) -> np.ndarray:
-        joint = C.chain_to_joint(zs, self.tc_range)
+        joint = C.blocks_to_joint(zs, self.tc_param, self.tc_range)
         n, rows = len(zs), len(joint)
         blocks = np.concatenate([self.ssb(b) for b in C.split_sources(joint)])      # one padded call, n * rows
         sig = self._padded(self._bp.clean, C.z_to_theta11(blocks))
