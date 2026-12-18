@@ -28,12 +28,14 @@ t_c1 <= ... <= t_cN, which is the run's ordered-simplex prior up to a constant.
    restarted from a random healthy chain at the end of the burn-in, and dropped from the samples if they get trapped
    after it (both counted in summary.txt).
 3. Outputs <run dir>/gibbs/ (or --out): block_<k>.pt, draws.npz (post-burn-in chain states as SSB z), result.json and
-   summary.txt with the per-source block IS ESS, the i-SIR acceptance, split R-hat, autocorrelation times and the joint
-   MCMC ESS = number of post-burn-in samples / max autocorrelation time (the final efficiency figure).
+   summary.txt with the per-source block IS ESS, the i-SIR acceptance, the rank-normalised split R-hat and the MCMC ESS
+   (Vehtari et al. 2021: min of bulk and tail ESS per parameter; joint MCMC ESS = its minimum over the parameters, the
+   final efficiency figure; tau = samples / ESS). --rediagnose recomputes these from an existing draws.npz.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import time
 from pathlib import Path
 
@@ -286,21 +288,14 @@ def gibbs(run_dir, out=None, *, chains, K, sweeps, burn, refresh, grid, ode_step
     if (~keep).any():
         log(f"{int((~keep).sum())} chain(s) trapped after the burn-in left out of the samples and diagnostics")
     post = zchain[burn:][:, keep]
-    tau = np.array([R.autocorr_time(post[:, :, p]) for p in range(post.shape[2])])
-    rhat = np.array([R.split_rhat(post[:, :, p]) for p in range(post.shape[2])])
-    n_tot = post.shape[0] * post.shape[1]
     names = [f"{a}_{k + 1}" for k in range(n) for a in C.NAMES9]
-    ok = np.isfinite(tau)                    # tau is NaN for a parameter whose chains never moved after burn-in
-    max_tau = float(tau[ok].max()) if ok.any() else float("nan")
-    joint_ess = float(n_tot / max_tau) if ok.any() else float("nan")
+    diag = chain_diagnostics(post, names)
     res = dict(run_dir=str(run.dir), n_sources=n, frame=run.frame, chains=chains, K=K, sweeps=sweeps, burn_in=burn,
                refresh=refresh, angle_grid=grid, ode_steps=ode_steps, seed=seed, smoke=smoke, recipe=cfg,
                proposal=pinfo, block_flows=[b["info"] for b in blocks],
                acceptance={f"source{k + 1}": float(acc[k, burn:].mean() if sweeps > burn else acc[k].mean())
                            for k in range(n)},
-               block_is_ess=block_ess, tau=dict(zip(names, tau.tolist())), rhat=dict(zip(names, rhat.tolist())),
-               max_tau=max_tau, max_rhat=float(rhat[np.isfinite(rhat)].max()) if np.isfinite(rhat).any() else None,
-               n_post_samples=int(n_tot), joint_mcmc_ess=joint_ess, joint_mcmc_ess_pct=100 * joint_ess / n_tot,
+               block_is_ess=block_ess, **diag,
                stuck_updates={f"source{k + 1}": int(stuck[k].sum()) for k in range(n)}, ll_gap=ll_gap,
                floored_states={f"source{k + 1}": int(floored[k].sum()) for k in range(n)},
                chains_restarted_at_burn_in=int(n_reset), chains_dropped_after_burn_in=int((~keep).sum()),
@@ -311,26 +306,69 @@ def gibbs(run_dir, out=None, *, chains, K, sweeps, burn, refresh, grid, ode_step
     np.savez_compressed(out / "draws.npz", samples=zf, z_ssb=zfull, parameter_names=np.array(names), chain=zchain,
                         acceptance=acc, burn_in=burn, joint_logl=llh, kept_chains=keep)
     R.write_json(out / "result.json", res)
-    lines = [f"Gibbs block sampling (one flow per source): {run.dir.name}",
-             f"{n} sources, {chains} chains x {sweeps} sweeps (burn-in {burn}), K = {K} candidates per i-SIR update",
-             "block IS ESS (median over states): " + ", ".join(
-                 f"source {b['source']} {b['ess_pct_median']:.1f}%" for b in block_ess),
-             "i-SIR acceptance: " + ", ".join(f"{k} {v:.2f}" for k, v in res["acceptance"].items()),
-             (f"autocorrelation time: max {max_tau:.1f} sweeps ({names[int(np.nanargmax(tau))]}); " if ok.any() else
-              f"autocorrelation time: undefined for all parameters (the chains did not move); ")
-             + (f"split R-hat max {res['max_rhat']:.3f}" if res["max_rhat"] is not None else "split R-hat undefined"),
-             f"trapped chains: {n_reset} restarted at the end of the burn-in, {int((~keep).sum())} dropped after it; "
-             f"likelihood floor (gap {ll_gap:g}) moved {int(floored.sum())} chain state(s)",
-             f"joint MCMC ESS: {joint_ess:.0f} of {n_tot} post-burn-in samples ({res['joint_mcmc_ess_pct']:.1f}%)",
-             f"total {res['seconds'] / 60:.1f} min"]
-    (out / "summary.txt").write_text("\n".join(lines) + "\n")
-    print("\n".join(lines), flush=True)
+    write_summary(out, res, run.dir.name)
     return out
+
+
+def chain_diagnostics(post, names) -> dict:
+    """post (n_iter, n_chain, n_par) post-burn-in chain states: per-parameter Vehtari ESS (bulk, tail, min), tau =
+    samples / ESS and rank-normalised split R-hat, and the joint MCMC ESS = the minimum ESS over the parameters."""
+    d = [R.mcmc_diagnostics(post[:, :, p]) for p in range(post.shape[2])]
+    col = {key: np.array([x[key] for x in d]) for key in d[0]}
+    n_tot = post.shape[0] * post.shape[1]
+    ok = np.isfinite(col["ess"])            # NaN for a parameter whose chains never moved after burn-in
+    joint_ess = float(col["ess"][ok].min()) if ok.any() else float("nan")
+    fin = np.isfinite(col["rhat"])
+    return dict(ess_method="vehtari2021: min(bulk, tail) per parameter; tau = samples / ESS",
+                ess_bulk=dict(zip(names, col["ess_bulk"].tolist())), ess_tail=dict(zip(names, col["ess_tail"].tolist())),
+                tau=dict(zip(names, col["tau"].tolist())), rhat=dict(zip(names, col["rhat"].tolist())),
+                max_tau=float(np.nanmax(col["tau"])) if ok.any() else float("nan"),
+                worst_parameter=names[int(np.nanargmin(col["ess"]))] if ok.any() else None,
+                max_rhat=float(col["rhat"][fin].max()) if fin.any() else None,
+                n_post_samples=int(n_tot), joint_mcmc_ess=joint_ess, joint_mcmc_ess_pct=100 * joint_ess / n_tot)
+
+
+def write_summary(out, res, name) -> None:
+    """summary.txt from a result.json dict."""
+    n_tot, joint = res["n_post_samples"], res["joint_mcmc_ess"]
+    lines = [f"Gibbs block sampling (one flow per source): {name}",
+             f"{res['n_sources']} sources, {res['chains']} chains x {res['sweeps']} sweeps (burn-in {res['burn_in']}), "
+             f"K = {res['K']} candidates per i-SIR update",
+             "block IS ESS (median over states): " + ", ".join(
+                 f"source {b['source']} {b['ess_pct_median']:.1f}%" for b in res["block_is_ess"]),
+             "i-SIR acceptance: " + ", ".join(f"{k} {v:.2f}" for k, v in res["acceptance"].items()),
+             (f"MCMC ESS (Vehtari, min of bulk and tail): worst {res['worst_parameter']}, "
+              f"tau = samples / ESS max {res['max_tau']:.1f}; " if res.get("worst_parameter") else
+              "MCMC ESS undefined for all parameters (the chains did not move); ")
+             + (f"rank R-hat max {res['max_rhat']:.3f}" if res["max_rhat"] is not None else "R-hat undefined"),
+             f"trapped chains: {res['chains_restarted_at_burn_in']} restarted at the end of the burn-in, "
+             f"{res['chains_dropped_after_burn_in']} dropped after it; likelihood floor (gap {res['ll_gap']:g}) moved "
+             f"{sum(res['floored_states'].values())} chain state(s)",
+             f"joint MCMC ESS: {joint:.0f} of {n_tot} post-burn-in samples ({res['joint_mcmc_ess_pct']:.1f}%)",
+             f"total {res['seconds'] / 60:.1f} min"]
+    (Path(out) / "summary.txt").write_text("\n".join(lines) + "\n")
+    print("\n".join(lines), flush=True)
+
+
+def rediagnose(gdir) -> None:
+    """Recompute the MCMC diagnostics of an existing Gibbs output (draws.npz) into its result.json and summary.txt."""
+    gdir = Path(gdir)
+    D = np.load(gdir / "draws.npz")
+    keep = D["kept_chains"].astype(bool) if "kept_chains" in D.files else slice(None)
+    post = D["chain"][int(D["burn_in"]):][:, keep]
+    res = json.loads((gdir / "result.json").read_text())
+    for key in ("autocorr", "max_tau", "tau", "rhat"):
+        res.pop(key, None)
+    res.update(chain_diagnostics(post, [str(s) for s in D["parameter_names"]]))
+    R.write_json(gdir / "result.json", res)
+    write_summary(gdir, res, Path(res["run_dir"]).name)
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--run-dir", required=True)
+    ap.add_argument("--run-dir", default=None)
+    ap.add_argument("--rediagnose", default=None, metavar="GIBBS_DIR",
+                    help="only recompute the MCMC diagnostics of an existing <run dir>/gibbs (draws.npz, result.json)")
     ap.add_argument("--out", default=None, help="default <run dir>/gibbs (smoke: gibbs_smoke)")
     for key, val in DEFAULTS.items():
         ap.add_argument("--" + key.replace("_", "-"), type=type(val), default=val)
@@ -340,6 +378,10 @@ def main(argv=None):
     ap.add_argument("--train-minutes", type=float, default=None, help=f"block-flow time cap ({BLOCK_MINUTES})")
     ap.add_argument("--reuse-flows", default=None, help="folder with block_<k>.pt of an earlier run")
     a = ap.parse_args(argv)
+    if a.rediagnose:
+        return rediagnose(a.rediagnose)
+    if not a.run_dir:
+        ap.error("--run-dir is required")
     if a.smoke:
         a.chains, a.K, a.sweeps, a.burn = min(a.chains, 32), min(a.K, 4), min(a.sweeps, 4), 1
     gibbs(a.run_dir, a.out, chains=a.chains, K=a.K, sweeps=a.sweeps, burn=a.burn, refresh=min(a.refresh, a.burn),

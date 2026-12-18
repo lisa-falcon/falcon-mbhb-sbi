@@ -390,7 +390,7 @@ def compare_figure(run_dir, gibbs_dir=None, recon=None, ns=None, ns_recon=None, 
         fig.text(left + 1.3 * size, bottom + D * size - 0.01,
                  "Injection %03d\n" % meta["index"] + r"SNR $= %.0f$ \quad (A: $%.0f$, E: $%.0f$)"
                  % (meta["snr"], snr_ch[0], snr_ch[1]), fontsize=18, va="top", ha="left", linespacing=1.6)
-    if gres:                                                    # per-source MCMC ESS = 1 / max tau of its parameters
+    if gres:                                    # per-source MCMC ESS = min Vehtari ESS of its parameters = 1 / max tau
         txt += "\n" + "MCMC ESS (of %s samples):" % f"{gres['n_post_samples']:,}"
         for k in range(n):                                      # tau is null (NaN) for a parameter that never moved
             tau_k = [v for p_, v in gres.get("tau", {}).items() if p_.endswith(f"_{k + 1}")]

@@ -75,7 +75,8 @@ STYLE = {"ref": dict(color=C_REF, ls="-", lw=0.85), "ns": dict(color=C_REF, ls="
 ZORDER = {"ref": 1, "ns": 1, "sbi": 3, "nis": 4, "gibbs": 4}
 def method_handle(key, label):
     """Legend entry of a corner method."""
-    return Line2D([], [], **STYLE[key], label=label)
+    st = STYLE[key]
+    return Line2D([], [], **dict(st, color=CORNER_DEEP.get(st["color"], st["color"])), label=label)
 GIBBS = "Gibbs (i-SIR)"
 PCT = r" 90\%"
 
@@ -181,12 +182,16 @@ def wquantile(x, w, q):
     return np.interp(q, c, x[i])
 
 
-CORNER_LW_SCALE, CORNER_FRAME_LW = 0.55, 0.8                 # corner lines and frames thinner than elsewhere
+CORNER_LW_SCALE, CORNER_FRAME_LW = 0.8, 0.8                 # corner lines and frames thinner than elsewhere
+# optional deeper versions of the method colours for the corner lines and legend (empty = the method colours;
+# 12-18 trial: {C_REF: "#C2185B", C_NIS: "#E08000", C_SBI: "#1E88D8"} with CORNER_LW_SCALE 0.7, judged too dark)
+CORNER_DEEP = {}
 
 
 def thin(st, k):
     """Line style st with width times k; a dash pattern is stretched by 1/k so the dashes keep their length."""
     ls = st["ls"]
+    st = dict(st, color=CORNER_DEEP.get(st["color"], st["color"]))
     if isinstance(ls, tuple):
         ls = (ls[0] / k, tuple(x / k for x in ls[1]))
     elif ls == "--":

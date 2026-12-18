@@ -2,8 +2,9 @@
 weighted quantiles, summary tables, JSON writing.
 
 Importance sampling: with log weights log w_i, ESS = (sum w)^2 / sum w^2 (self-normalised) and the PSIS Pareto
-k-hat (arviz) flags heavy weight tails (k-hat > 0.7: unreliable). MCMC: the integrated autocorrelation time tau
-(chain-averaged ACF, Geyer's initial positive sequence) gives the ESS n / tau; the split R-hat compares half chains.
+k-hat (arviz) flags heavy weight tails (k-hat > 0.7: unreliable). MCMC (Vehtari et al. 2021, arviz): ESS =
+min(bulk ESS, tail ESS), both on split chains with the between-chain variance included; tau = n / ESS; rank-normalised
+split R-hat.
 """
 from __future__ import annotations
 
@@ -81,31 +82,18 @@ def wquantile(x, w, q):
 
 
 # ---------------------------------------------------------------------------------------------- MCMC
-def autocorr_time(x) -> float:
-    """x (n_iter, n_chain): integrated autocorrelation time (chain-averaged ACF, Geyer initial positive sequence)."""
-    n, _ = x.shape
-    x = x - x.mean(0)
-    f = np.fft.rfft(x, 2 * n, axis=0)
-    acf = np.fft.irfft(f * np.conj(f), axis=0)[:n].mean(1)
-    if acf[0] <= 0:
-        return float("nan")
-    rho = acf / acf[0]
-    tau, k = 1.0, 1
-    while k + 1 < n:
-        p = rho[k] + rho[k + 1]
-        if p <= 0:
-            break
-        tau += 2 * p
-        k += 2
-    return float(tau)
-
-
-def split_rhat(x) -> float:
-    n = x.shape[0] // 2
-    y = np.concatenate([x[:n], x[n:2 * n]], 1)
-    m = y.mean(0)
-    W, B = y.var(0, ddof=1).mean(), n * m.var(ddof=1)
-    return float(np.sqrt(((n - 1) / n * W + B / n) / W)) if W > 0 else float("nan")
+def mcmc_diagnostics(x) -> dict:
+    """x (n_iter, n_chain): Vehtari et al. (2021) diagnostics of one parameter (arviz): bulk ESS (rank-normalised),
+    tail ESS (5% and 95% quantile indicators), ess = min of the two, tau = n_iter n_chain / ess (samples per
+    effective sample) and the rank-normalised split R-hat. NaN for a parameter whose chains never moved."""
+    import arviz as az
+    x = np.asarray(x, float).T                                    # arviz: (chain, draw)
+    if not np.all(np.isfinite(x)) or np.ptp(x) == 0:
+        return dict(ess_bulk=float("nan"), ess_tail=float("nan"), ess=float("nan"), tau=float("nan"), rhat=float("nan"))
+    bulk, tail = float(az.ess(x, method="bulk")), float(az.ess(x, method="tail"))
+    ess = min(bulk, tail)
+    return dict(ess_bulk=bulk, ess_tail=tail, ess=ess, tau=x.size / ess if ess > 0 else float("nan"),
+                rhat=float(az.rhat(x, method="rank")))
 
 
 # ---------------------------------------------------------------------------------------------- tables
