@@ -1,22 +1,16 @@
-"""Priors: falcon's Product, the min-of-uniforms prior of the multi-source nodes, and the joint view of a run.
+"""Priors: falcon's t_c order constraint of the multi-source configs, and the joint view of a run.
 
 Every prior maps a standard-normal latent u (the space the falcon flows live in) to the 11-column parameters z of
 coordinates.py; N(u; 0, I) is the prior density in the latent, which is what the importance weights use.
 
 Multi-source runs ("distributed": one estimator node per source) label the sources by t_c order; the joint prior of
-(t_c1 .. t_cN) is uniform on the ordered simplex lo <= t_c1 <= ... <= t_cN <= hi. Two parameterisations
-(graph.s.simulator.tc_param, coordinates.py):
-  absolute (current configs): every node prior is the plain single-source Product (t_ck uniform on [lo, hi]) and the
-      order is the falcon latent constraint ``OrderedTc`` (draws out of order are dropped before simulation). The
-      nodes' variables are not coupled, so each node learns the marginal posterior of its own t_ck.
-  chain (older runs):
-    node z1:  t_c1 ~ min of N uniforms on [lo, hi]                       (MinUniformProduct, m = N)
-    node zk:  v_k  ~ min of (N - k + 1) uniforms on [0, 1]               (MinUniformProduct; m = 1 is Product)
-    t_ck = t_c(k-1) + v_k (hi - t_c(k-1))                                (coordinates.chain_to_joint)
-  Every node prior is independent, but v_k is a function of t_ck AND t_c(k-1): the product of the node marginals
-  (falcon's posterior draws) loses the strong t_c(k-1)-v_k posterior correlation and rebuilds t_ck too broad.
+(t_c1 .. t_cN) is uniform on the ordered simplex lo <= t_c1 <= ... <= t_cN <= hi. In the configs
+(graph.s.simulator.tc_param: absolute) every node prior is the plain single-source Product (t_ck uniform on
+[lo, hi]) and the order is the falcon latent constraint ``OrderedTc`` (draws out of order are dropped before
+simulation), so each node learns the marginal posterior of its own t_ck. ``MinUniformProduct`` is the node prior
+of the "chain" parameterisation (coordinates.py).
 
-``ChainPrior`` joins the node priors (either parameterisation) into the joint latent [u_1 | ... | u_N] <-> joint (rows, 11 N) z, and
+``ChainPrior`` joins the node priors into the joint latent [u_1 | ... | u_N] <-> joint (rows, 11 N) z, and
 ``block_product_prior`` is the prior the Gibbs sampler moves in: N independent copies of source 1's single-source
 prior (t_c uniform), restricted to t_c1 <= ... <= t_cN (the same ordered-simplex prior up to a constant).
 """
@@ -108,7 +102,7 @@ def from_spec(spec: dict):
     pz = dict(spec)
     target = pz.pop("_target_")
     mod, _, cls = target.rpartition(".")
-    if mod in ("ordered_prior", "priors"):         # old runs: ordered_prior.MinUniformProduct
+    if mod in ("ordered_prior", "priors"):         # classes of this module
         return globals()[cls](**pz), pz
     return getattr(importlib.import_module(mod), cls)(**pz), pz
 

@@ -1,4 +1,4 @@
-# falcon-mbhb-sbi
+# 🦅 falcon-mbhb-sbi
 
 Simulation-based inference of massive black hole binaries (MBHB) in one day of LISA data with
 [falcon](https://github.com/huifang-lyu/falcon). Four pipelines, each run end to end on one GPU:
@@ -27,21 +27,22 @@ tests/                                                 CPU tests, run before eve
 
 ```bash
 mkdir -p ~/falcon-mbhb-sbi-ev && cd ~/falcon-mbhb-sbi-ev
-git clone git@github.com:huifang-lyu/falcon.git                               # main = the fast falcon
-git clone git@github.com:cweniger/fuge.git                                    # main: chirp tokenizer + embeddings
-git clone git@github.com:james-alvey-42/blackjax-mbhb.git                     # mbhb_ns / mbhb_sbi: waveform, response, noise
-git clone git@github.com:Mauropieroni/GW_response.git                         # LISA response used by mbhb_ns
+git clone --branch mbhb-sbi-v1 git@github.com:huifang-lyu/falcon.git                            # the fast falcon
+git clone git@github.com:cweniger/fuge.git                && git -C fuge checkout -q f0d1013            # chirp tokenizer + embeddings
+git clone git@github.com:james-alvey-42/blackjax-mbhb.git && git -C blackjax-mbhb checkout -q a0c42fe   # mbhb_ns / mbhb_sbi
+git clone git@github.com:Mauropieroni/GW_response.git     && git -C GW_response checkout -q 9f179a9     # LISA response of mbhb_ns
 ```
 
-| repository | used for | tested commit |
-|---|---|---|
-| `huifang-lyu/falcon` (main) | training loop, flows, priors, `falcon.cli launch` | 8188f24 |
-| `cweniger/fuge` (main) | `fuge.spectral` tokenizer, `fuge.nn` transformer embedding | f0d1013 |
-| `james-alvey-42/blackjax-mbhb` (main) | `mbhb_ns` (PhenomD + LISA response + noise, LDC reader), `mbhb_sbi` (whitening) | 27728da (a0c42fe: same code) |
-| `Mauropieroni/GW_response` (main) | `gw_response`, the TDI response of mbhb_ns | 9f179a9 |
+Each repository is checked out at the tested version below (a detached HEAD; falcon through the tag `mbhb-sbi-v1`),
+so later commits on `main` do not change the code. Newer versions are not tested; to try one anyway:
+`git -C falcon checkout main && git -C falcon pull`.
 
-Newer commits on main are not tested. To use exactly the tested code, check the commits out, e.g.
-`git -C falcon checkout 8188f24`.
+| repository | used for | tested version |
+|---|---|---|
+| `huifang-lyu/falcon` | training loop, flows, priors, latent constraint, `falcon.cli launch` | tag `mbhb-sbi-v1` (558a565) |
+| `cweniger/fuge` | `fuge.spectral` tokenizer, `fuge.nn` transformer embedding | f0d1013 |
+| `james-alvey-42/blackjax-mbhb` | `mbhb_ns` (PhenomD + LISA response + noise, LDC reader), `mbhb_sbi` (whitening) | a0c42fe |
+| `Mauropieroni/GW_response` | `gw_response`, the TDI response of mbhb_ns | 9f179a9 |
 
 ### 2. The Python environment
 
@@ -64,24 +65,11 @@ On a cluster without a GPU on the login node (Snellius), run the check on a GPU 
 srun --partition=gpu_h100 --ntasks=1 --gpus=1 --cpus-per-task=4 --time=00:10:00 python scripts/preflight.py
 ```
 
-Libraries the code imports, with the tested versions (all pins: `requirements.txt`):
-
-| library | version | | library | version |
-|---|---|---|---|---|
-| torch | 2.5.1 | | ray | 2.54 |
-| jax / jaxlib / jax-cuda12-plugin | 0.10.2 | | omegaconf | 2.3 |
-| nvidia-cudnn-cu12 | 9.8.0.87 | | arviz | 0.23 |
-| numpy | 2.3 | | corner | 2.2 |
-| scipy | 1.17 | | scikit-learn | 1.8 |
-| h5py | 3.15 | | matplotlib | 3.10 |
-| PyYAML | 6.0 | | rippleGW | 0.2.1 |
-| pytest (tests only) | 9 | | wandb (optional; off in the configs) | 0.25 |
-
 ### 3. Check
 
 ```bash
 cd ~/falcon-mbhb-sbi
-python -m pytest tests -q                                   # CPU, ~2 min; expected: 43 passed, 2 skipped (no lisabeta, no LDC file)
+python -m pytest tests -q                                   # CPU, ~2 min; expected: 47 passed, 2 skipped (no lisabeta, no LDC file)
 FALCON_PREFLIGHT_ONLY=1 bash submit_radler.sbatch           # local GPU: the same GPU check through the pipeline script
 ```
 
@@ -169,26 +157,6 @@ Run one job at a time on a single GPU (`pkill` above stops every running pipelin
 `scripts/pipeline.sh`, so that is the process name). Without Slurm, the `#SBATCH` lines are comments: there is no
 time limit and no log file, hence the redirection to `output/slurm/`. The 100 injections are meant for the cluster;
 locally, run single ones.
-
-### Options of both set-ups
-
-- **Training frame.** All three configs train in the LISA frame (`frame: lframe`). To train in the SSB frame,
-  set `frame: ssb` in the config or `export FRAME=ssb`. Single-source runs then use a GMM refinement proposal
-  instead of qcflat (docs/pipelines.md).
-- **Rerun after training.** `EXISTING_RUN=output/<run>` reruns only the stages after training, e.g. after an
-  early stop: `EXISTING_RUN=output/<run> LOCAL_12GB=1 bash submit_radler.sbatch` (on Slurm:
-  `export EXISTING_RUN=output/<run>; sbatch --export=ALL submit_radler.sbatch`).
-- **Crash recovery.** falcon saves a checkpoint after every round; a crashed training (e.g. CUDA OOM) is relaunched
-  in the same job on these checkpoints with the training time left (`MAX_RESUMES`, default 3).
-- **Training and post stages in separate jobs.** `SKIP_POST=1` stops after training; a second job with
-  `EXISTING_RUN_JOB=<training job id>` (and `--dependency=afterok:<id>`) runs the rest on that run.
-- **Multi-source t_c labelling.** `config_2src.yml` / `config_3src.yml` give every node its own absolute t_c
-  (`graph.s.simulator.tc_param: absolute`, plain uniform prior) and keep the sources in merger order with the
-  top-level `constraint: priors.OrderedTc` (falcon drops latent draws out of order before simulating). Runs before
-  2026-12-17 used `tc_param: chain` (node k learns v_k, t_ck = t_c(k-1) + v_k (6 h - t_c(k-1))); they still load,
-  plot and run Gibbs unchanged. Needs falcon with `DeployedGraph(constraint=...)` (`~/falcon-mbhb-sbi-ev/falcon`).
-- **Outputs.** All outputs go to `output/`: one folder per run (with its training config `config_frozen.yml`),
-  `output/injections/`, and the Slurm logs in `output/slurm/`. `OUTPUT_BASE` moves the runs to another disk.
 
 ## Tests
 

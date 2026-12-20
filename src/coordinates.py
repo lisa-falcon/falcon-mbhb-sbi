@@ -17,9 +17,7 @@ one of two parameterisations of column 5 (graph.s.simulator.tc_param):
     absolute (default of the configs): node k column 5 = t_ck itself, every node prior uniform on [lo, hi]; the order
         t_c1 <= ... <= t_cN is imposed by falcon's latent constraint (priors.OrderedTc: draws out of order are dropped
         before simulation), so no node's variables depend on another node's.
-    chain (runs before 2026-12-17): node 1 column 5 = t_c1; node k > 1 column 5 = v_k in [0, 1],
-        t_ck = t_c(k-1) + v_k (hi - t_c(k-1)). The nodes' variables are coupled: v_k's posterior is that of t_ck
-        smeared by t_c(k-1)'s, and independent per-node draws rebuild t_ck too broad.
+    chain: node 1 column 5 = t_c1; node k > 1 column 5 = v_k in [0, 1], t_ck = t_c(k-1) + v_k (hi - t_c(k-1)).
 ``blocks_to_joint`` / ``joint_to_blocks`` convert between the per-node blocks and the joint (rows, 11 N) z
 (``chain_to_joint`` / ``joint_to_chain`` for the chain parameterisation).
 
@@ -310,7 +308,7 @@ def ldc_params_to_z(params: dict) -> np.ndarray:
     Masses, distance, spins and the sky position are read directly; cos(iota) and psi follow from the initial
     orbital angular momentum direction (LDC manual eqs. 16-17, mbhb_ns.ldc.iota_psi_from_L). In falcon's convention
     phi0 is the LDC PhaseAtCoalescence itself, psi is reduced to [0, pi) and t_c is counted from TC_ABS (the Radler
-    merger, so 0 there). See docs/data.md for the derivation, parameter by parameter.
+    merger, so 0 there). See docs/src/coordinates.md (LDC truths).
     """
     import_mbhb_ns()
     from mbhb_ns.ldc import ldc_params_to_injection

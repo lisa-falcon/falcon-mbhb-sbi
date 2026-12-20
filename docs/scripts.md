@@ -1,142 +1,86 @@
 # `scripts/`
 
-The two files in `scripts/` are the engine behind the four `submit_*.sbatch` files. You normally never call them
-yourself. The sbatch files set a few variables and then `exec bash scripts/pipeline.sh`.
-
-```
-submit_radler.sbatch ─┐
-submit_injections.sbatch ─┤  CONFIG, TAG, TIMEOUT (+ OBSERVED, NOISE_SEED, TRUTH for an injection)
-submit_2src.sbatch ─┤
-submit_3src.sbatch ─┘
-          │
-          ▼
-scripts/pipeline.sh ──► src/config.py ──► scripts/preflight.py ──► falcon launch ──► src/refine.py            (1 source)
-                                                                                └──► src/plot.py falcon,
-                                                                                     src/gibbs.py,
-                                                                                     src/reconstruction.py,
-                                                                                     src/plot.py compare    (N sources)
-```
+`scripts/pipeline.sh` runs one pipeline end to end; `scripts/preflight.py` checks the GPU before training. The four
+`submit_*.sbatch` files set `CONFIG`, `TAG` and `TIMEOUT` (an injection also `OBSERVED`, `NOISE_SEED`, `TRUTH` and
+`OUTPUT_BASE`) and then `exec bash scripts/pipeline.sh`. They run under `sbatch` or with plain `bash`. The stages
+themselves are described in [pipelines.md](pipelines.md); the commands are in the [README](../README.md).
 
 ## `scripts/pipeline.sh`
 
-The whole pipeline for one observation on one GPU, from the config to the final result. It is a bash script so that
-it runs the same way under Slurm (`sbatch`) and on a workstation (`bash`).
+1. **Set-up.** Changes to the repository root (falcon resolves `./src` and `./data/...` against it). Checks that
+   the python, the falcon source and the config exist. Puts `FALCON_SRC` on `PYTHONPATH` and `FALCON_CUDNN_LIB`
+   in front of `LD_LIBRARY_PATH`.
+2. **Number of sources.** The number of estimator nodes in the config (`z` → 1, `z1 .. z3` → 3). It selects the
+   one-source or the N-source branch after training.
+3. **Stage 0.** Creates `<run>` and writes `<run>/config_frozen.yml` with `src/config.py`.
+4. **Environment.** TF32 off, no JAX GPU pre-allocation, one BLAS thread per process, library caches in
+   `/tmp/h<job>`, Ray files in `/tmp/r<job>`. Both folders are removed on exit; after a failure the Ray logs are
+   kept and their path is printed.
+5. **GPU check.** `scripts/preflight.py` (below).
+6. **Stage 1.** `python -m falcon.cli launch --no-interactive -c <run>/config_frozen.yml -o <run> --timeout ...`.
+   - *Stop signal.* A SIGINT, SIGTERM or SIGUSR1 is forwarded once to falcon as SIGINT: training stops and falcon
+     still samples the posterior. The sbatch files ask Slurm for SIGINT 15 min before the time limit.
+   - *Auto-resume.* If falcon crashes (e.g. CUDA out of memory), it is relaunched on its per-round checkpoints with
+     the training time left, up to `MAX_RESUMES` times.
+   - *Check.* The stage succeeds only if `<run>/samples/posterior/*.npz` exist. If training stopped without them,
+     the script samples the posterior from the checkpoints.
+7. **Truth.** `TRUTH`, or else `z_true.npy` / `z_true_1d.npy` next to the observation. Used only for plots and
+   quantiles.
+8. **After training.** Stages 2–5 of [pipelines.md](pipelines.md). The reconstruction has a 30-min limit and is
+   retried once. A failed refinement or Gibbs stage stops the script. With one source, a missing `components.npz`
+   skips stages 3–5 with a warning, and a failed figure or report is only a warning.
 
-### What it does, step by step
+`SMOKE=1` runs a tiny version of every stage (outputs with a `_smoke` suffix). `EXISTING_RUN` skips steps 3–6 and
+runs the stages after training on a finished run.
 
-1. **Set-up.**
-   - Changes to the repository root. falcon resolves `./src` and `./data/...` in the configs against the current
-     directory.
-   - Reads the variables (table below) and checks that the python, the falcon checkout and the config exist.
-   - Puts `FALCON_SRC` on `PYTHONPATH`, so the fast falcon is imported even if another falcon is pip-installed.
-   - Puts `FALCON_CUDNN_LIB` in front of `LD_LIBRARY_PATH` when set.
-   - Creates `OUTPUT_BASE` and `output/slurm/`.
-2. **Number of sources.** This is the number of estimator nodes in the config (`z` -> 1; `z1, z2, z3` -> 3). It
-   decides which branch runs after training.
-3. **Memory and layout options.**
-   - `LOCAL_12GB=1` adds falcon overrides that fit a 12 GB GPU:
-     - the buffer in host memory;
-     - smaller validation, embedding and evaluation chunks;
-     - smaller simulator and tokenizer chunks;
-     - one actor per simulator node.
+## Variables
 
-     It also exports the variables that make refine.py and gibbs.py simulate in chunks of 64 rows and do the SVD's
-     eigendecomposition on the CPU.
-   - `LAYOUT=2gpu` splits the actors over two GPUs.
-4. **Stage 0: training config.**
-   - The script creates the run directory `output/<yymmdd-HHMMSS>-<job>-<TAG>/`.
-   - `python src/config.py CONFIG <run>/config_frozen.yml` writes the derived training config into it (frame, fast
-     estimator, observation, noise seed; see [src/config.md](src/config.md)). If this fails, the empty run directory
-     is removed again.
-5. **Environment of the training.** These settings make the runs reproducible and stop the many Ray actors from
-   oversubscribing the CPU:
-   - TF32 off (`NVIDIA_TF32_OVERRIDE=0`);
-   - JAX does not pre-allocate GPU memory;
-   - one BLAS thread per process;
-   - library caches (wandb, torch hub) in the job's `/tmp` folder, not in `$HOME`;
-   - short `/tmp` paths for Ray's sockets (Linux limits them to 107 bytes): `/tmp/h<job>` (TMPDIR, caches) and
-     `/tmp/r<job>` (Ray). Both are removed when the pipeline exits. After a failure the Ray folder, with the
-     actors' logs (often GBs), is kept for debugging and its path is printed. A SIGKILL skips the clean-up.
-6. **GPU check.** `python scripts/preflight.py` (below). `FALCON_PREFLIGHT_ONLY=1` stops here.
-7. **Stage 1: falcon.** `python -m falcon.cli launch --no-interactive -c <run>/config_frozen.yml -o <run> --timeout TIMEOUT [OVERRIDES]`.
-   - **Graceful stop.** When the time limit approaches, Slurm sends SIGINT (`#SBATCH --signal=B:INT@900`, 15 min
-     before the wall). The script forwards it to falcon exactly once: falcon then stops training and still samples
-     the posterior. A second SIGINT would kill it during sampling.
-   - **Waiting.** The script polls falcon every 15 s instead of using `wait`, because a trap makes `wait` return
-     early.
-   - **Check.** After falcon exits, the script requires `<run>/samples/posterior/*.npz`.
-8. **Truth.** `TRUTH`, or else the `z_true*.npy` next to the observation named in `config_frozen.yml`. It is only
-   used for the plots and the quantiles in the summaries.
-9. **After training.**
-   - **One source:**
-     - `src/refine.py` -> `<run>/refine/`;
-     - `src/reconstruction.py --refine-dir <run>/refine` -> `<run>/recon.npz` (same time limit and retry as below);
-     - `src/plot.py compare --refine-dir <run>/refine` -> `<run>/compare_1src.png`;
-     - injections only (a `meta.json` next to the observation; not with `SMOKE=1`): `src/plot.py report --runs
-       $OUTPUT_BASE` -> `$OUTPUT_BASE/report.pdf`, `report.csv`; its failure is only a warning.
-
-     The last two are skipped with a warning when the observation has no `components.npz`; their failure is only
-     a warning, since the refinement results are complete.
-   - **N sources:**
-     - `src/plot.py falcon` -> `<run>/plots/`;
-     - `src/gibbs.py` -> `<run>/gibbs/`;
-     - `src/reconstruction.py` -> `<run>/recon.npz` (time limit of 30 min, retried once against a rare start-up hang);
-     - `src/plot.py compare` -> `<run>/compare_<N>src.png`.
-
-   With `SMOKE=1` each stage runs a tiny version, and the outputs get a `_smoke` suffix.
-
-### Variables
+All are optional environment variables. The sbatch files set the ones marked *sbatch*.
 
 | variable | default | meaning |
 |---|---|---|
-| `CONFIG` | `config_1src.yml` | falcon config (the sbatch files set it) |
-| `OBSERVED` | from the config | observation `.npy` replacing `graph.x.observed` (injections) |
-| `NOISE_SEED` | from the config | falcon's training-noise seed `graph.x.simulator.seed` (injections) |
+| `CONFIG` | `config_1src.yml` (*sbatch*) | falcon config |
+| `TAG` | `run` (*sbatch*: `radler`, `injNNN`, `2src_ovl`, `3src_ovl`, plus `_<FRAME>` if set) | run name; `_smoke` (with `SMOKE=1`) and `_<unix time>` are appended |
+| `TIMEOUT` | 14400 (*sbatch*: 14400, 14400, 18000, 23400) | falcon training time in s; `SMOKE=1`: 900 |
+| `OUTPUT_BASE` | `output` (injections: `output/injections`) | where the run directories go; Slurm logs always go to `output/slurm/` |
+| `INJECTION` | the Slurm array index | `submit_injections.sbatch` only: the injection number without Slurm |
+| `OBSERVED` | the config's `graph.x.observed` (*sbatch* for injections) | observation `.npy` |
+| `NOISE_SEED` | the config's `graph.x.simulator.seed` (*sbatch* for injections: `training_noise_seed` of `meta.json`) | falcon's training-noise seed |
 | `TRUTH` | `z_true*.npy` next to the observation | truth for plots and summaries |
-| `OUTPUT_BASE` | `output` | where run directories go (Slurm logs always go to `output/slurm/`) |
-| `TAG` | `run` | run name; a Unix timestamp is appended |
-| `TIMEOUT` | 14400 | falcon training time in s (`SMOKE=1`: 900) |
-| `FRAME` | the config's `frame` (`lframe`) | `lframe` or `ssb` training frame |
+| `FRAME` | the config's `frame` (`lframe`) | training frame, `lframe` or `ssb` |
 | `OVERRIDES` | – | falcon `key=value` overrides, e.g. `graph.z.estimator.max_rounds=50` |
-| `SMOKE` | 0 | 1 = tiny version of every stage (plumbing test) |
-| `EXISTING_RUN` | – | a finished falcon run: skip stages 0-1 |
+| `SMOKE` | 0 | 1 = tiny version of every stage |
+| `EXISTING_RUN` | – | a finished falcon run: skip stages 0–1 |
+| `EXISTING_RUN_JOB` | – | Slurm job id of a training job: `EXISTING_RUN` = its run directory in `OUTPUT_BASE` |
 | `SKIP_POST` | 0 | 1 = stop after training |
-| `GIBBS_ARGS` | – | extra arguments of `src/gibbs.py` |
-| `COMPARE_ARGS` | – | extra arguments of `src/plot.py compare` (e.g. nested-sampling overlay) |
-| `LOCAL_12GB` | 0 | 1 = settings for a 12 GB GPU |
-| `LAYOUT` | `1gpu` | `2gpu` = actors split over two GPUs |
-| `FALCON_PREFLIGHT_ONLY` | 0 | 1 = only the GPU check |
-| `FALCON_PY` | `python` on `PATH` | the environment's python |
+| `MAX_RESUMES`, `RESUME_MIN_LEFT` | 3, 300 | relaunches of a crashed training; no relaunch with less than this many seconds left |
+| `GIBBS_ARGS` | – | extra arguments of `src/gibbs.py`, e.g. `--sweeps 300 --burn 50` |
+| `COMPARE_ARGS` | – | extra arguments of `src/plot.py compare`, e.g. `--ns ns.npz` |
+| `LOCAL_12GB` | 0 | 1 = 12 GB GPU profile (below) |
+| `LAYOUT` | `1gpu` | `2gpu` = training on one GPU, simulators on the other (one-source configs) |
+| `FALCON_PREFLIGHT_ONLY` | 0 | 1 = stop after the GPU check |
+| `FALCON_PY` | `python` on `PATH` | python of the environment |
 | `FALCON_SRC` | `~/falcon-mbhb-sbi-ev/falcon/src` | falcon source directory |
-| `FALCON_CUDNN_LIB` | – | directory with `libcudnn.so.9` (>= 9.8) |
-| `FAST_COMPILE_EMBED`, `FAST_COMPILE_MODE`, `FAST_LADDER`, `FROZEN_PATIENCE`, `SIM_ACTORS`, `FAST_GRAPH`, `FAST_EMBED_BF16`, `FAST_LADDER_EXACT` | 1, reduce-overhead, 1, 5, 2, 1, 0, 0 | speed options, passed to `src/config.py` |
+| `FALCON_CUDNN_LIB` | – | directory with `libcudnn.so.9` (≥ 9.8) |
+| `SIM_ACTORS` | the config's `sim_actors` (2) | Ray actors of the nodes `s` and `tokens` |
+| `FAST_COMPILE_EMBED`, `FAST_COMPILE_MODE` | 1, `reduce-overhead` | `torch.compile` of the transformer |
+| `FAST_LADDER`, `FROZEN_PATIENCE` | 1, 5 | falcon round-loop options ([src/config.md](src/config.md)) |
+| `FAST_GRAPH`, `FAST_EMBED_BF16`, `FAST_LADDER_EXACT` | 1, 0, 0 | training-step options ([src/model.md](src/model.md)) |
 
-### Examples
-
-```bash
-bash submit_radler.sbatch                                     # Radler on this machine's GPU
-SMOKE=1 LOCAL_12GB=1 bash submit_3src.sbatch                  # plumbing test of the 3-source pipeline on a 12 GB GPU
-EXISTING_RUN=output/<run> bash submit_3src.sbatch             # redo Gibbs + figure on a finished run
-CONFIG=config_1src.yml TAG=test TIMEOUT=600 bash scripts/pipeline.sh    # the script directly
-```
+**`LOCAL_12GB=1`** keeps the training buffer in host memory, uses one actor per simulator node, and makes
+`src/refine.py` and `src/gibbs.py` simulate in chunks of 64 rows with the SVD's eigendecomposition on the CPU
+(`REFINE_SIM_CHUNK=64`, `REFINE_EIGH_CPU=1`). For N sources it also shrinks the simulator, tokenizer, validation,
+embedding and evaluation chunks; for 3 sources it sets `FAST_GRAPH=0` and `FAST_EMBED_BF16=1`.
 
 ## `scripts/preflight.py`
 
-This is a 30-line GPU check, run by `pipeline.sh` before every training. The simulators run JAX and the networks run
-torch, in the same Ray actor processes on the same GPU. A broken CUDA or cuDNN set-up often shows up only after the
-job has waited in the queue and started training. The check makes it fail in the first minute instead.
+A short check that torch and JAX both compute on the GPU in one process, as the simulator actors do. A broken CUDA
+or cuDNN set-up thus fails in the first minute of a job. It prints the torch, JAX and falcon versions, then asserts:
 
-It checks that:
+- torch sees a GPU (if not, the message points to a torch build that needs a newer NVIDIA driver);
+- JAX sees a GPU;
+- torch's cuDNN is ≥ 9.8 (JAX 0.10 needs it);
+- a small convolution gives the right result in torch and in JAX (device discovery alone also passes with an
+  incompatible cuDNN).
 
-- torch sees a GPU and JAX sees a GPU. A torch that sees none is usually a CUDA 13 build pulled in by an unpinned
-  `pip install` (it needs NVIDIA driver >= 580); the message says so;
-- torch's cuDNN is at least 9.8 (JAX 0.10 needs it; torch 2.5 ships 9.1);
-- a small convolution gives the right answer in torch and in JAX, in the same process. Device discovery alone also
-  passes with an incompatible cuDNN.
-
-It then prints the cuDNN libraries that were actually loaded.
-
-```bash
-python scripts/preflight.py                        # exit status 0 = OK
-FALCON_PREFLIGHT_ONLY=1 bash submit_radler.sbatch  # the same inside a (short) Slurm job
-```
+It ends by listing the cuDNN libraries actually loaded. Exit status 0 means OK.

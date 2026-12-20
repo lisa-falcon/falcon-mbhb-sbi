@@ -258,7 +258,7 @@ class CleanSignalLframe(CleanSignal):
 
 class CleanSignalChain(CleanSignal):
     """Sum of the clean signals of N sources given as per-node blocks z1, z2, ... (coordinates.py): column 5 is the
-    absolute t_ck (tc_param "absolute") or the chain variable v_k (tc_param "chain", the default of older runs)."""
+    absolute t_ck (tc_param "absolute", the configs) or the chain variable v_k (tc_param "chain")."""
 
     def __init__(self, tc_range=C.TC_RANGE, tc_param: str = "chain", **kwargs):
         super().__init__(**kwargs)

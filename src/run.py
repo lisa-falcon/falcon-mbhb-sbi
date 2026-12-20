@@ -87,7 +87,7 @@ class Run:
 
     @property
     def tc_param(self) -> str:
-        """How the nodes' column 5 holds t_c: "absolute" (t_ck) or "chain" (v_k, runs before 2026-12-17)."""
+        """How the nodes' column 5 holds t_c: "absolute" (t_ck, the configs) or "chain" (v_k)."""
         return str(self.graph["s"]["simulator"].get("tc_param", "chain"))
 
     @cached_property
@@ -137,8 +137,8 @@ class Run:
     def falcon_draws(self, ssb: bool = True) -> np.ndarray:
         """falcon's posterior draws (samples/posterior) as the joint (rows, 11 N) z, in the SSB frame (ssb=False: the
         training frame). For N sources every saved draw holds one independent draw per node (the product of the
-        nodes' marginal posteriors); with tc_param "absolute" falcon's constraint keeps them in t_c order, and rows
-        out of order (only from runs without the constraint) are dropped here."""
+        nodes' marginal posteriors); with tc_param "absolute" falcon's constraint keeps them in t_c order, and any
+        rows out of order are dropped here."""
         files = sorted((self.dir / "samples" / "posterior").glob("*.npz"))
         if not files:
             raise FileNotFoundError(f"{self.dir}: no samples/posterior/*.npz")

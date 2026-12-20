@@ -9,8 +9,7 @@
 #     every latent draw out of t_c order before it is simulated (prior, proposal and posterior draws).
 #   So the joint prior is uniform on the ordered simplex, each node learns the MARGINAL posterior of its own source
 #   in its own absolute coordinates, and the product of the node marginals is the joint posterior up to the (small)
-#   cross-source correlations. The older chain parameterisation (t_ck = t_c(k-1) + v_k (6 h - t_c(k-1))) coupled
-#   node k to node k-1 through t_c and rebuilt t_ck too broad from independent node draws (README.md).
+#   cross-source correlations.
 #   The joint posterior with all cross-source correlations comes from the Gibbs stage (gibbs.py).
 #   Per node: 11 transformer queries (one source), 192 SVD components (the data hold 3 sources).
 # Run from the repository root:  sbatch submit_3src.sbatch   (README.md)

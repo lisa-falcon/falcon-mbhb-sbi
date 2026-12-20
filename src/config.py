@@ -20,7 +20,7 @@ Changes (the model and its settings stay those of SRC):
   graph.x.simulator.seed (an injection's own training-noise seed)
 * ray.init.include_dashboard = false
 * N sources: checks that the t_c labelling is consistent -- graph.s.simulator.tc_param "absolute" (every node's
-  column 5 = its own t_c) needs the top-level constraint priors.OrderedTc over all nodes; "chain" (older runs) none
+  column 5 = its own t_c) needs the top-level constraint priors.OrderedTc over all nodes; "chain" takes none
 """
 from __future__ import annotations
 
