@@ -40,6 +40,9 @@ logs go to `output/slurm/`. One injection run takes ~1.2 GB and ~5000 files (100
 - the number of Ray actors of the simulator nodes `s` and `tokens`;
 - for an injection, its observation and its training-noise seed.
 
+The training buffer holds 64000 simulations for one source (`buffer.max_samples`; 96000 for injections 2, 61 and
+68, set by `submit_injections.sbatch`) and 128000 for N sources, kept in host memory.
+
 Details: [src/config.md](src/config.md).
 
 ### Stage 1: falcon
@@ -83,7 +86,7 @@ The joint posterior of all 9 N parameters is sampled by Gibbs sampling with inde
    - K − 1 = 7 candidates are drawn from block flow k given r; with the current state, one of the K is picked by
      weight L(r | θ_k) N(u_k) / q_k(u_k | r). Candidates outside the prior box or the t_c order get weight 0;
    - phi0_k and psi_k are drawn exactly from their grid conditional.
-3. **Length.** 120 sweeps, of which 20 are burn-in. A chain whose likelihood stays far below the others is
+3. **Length.** 300 sweeps, of which 60 are burn-in. A chain whose likelihood stays far below the others is
    restarted from a healthy chain at the end of the burn-in.
 
 `<run>/gibbs/` holds `draws.npz` (post-burn-in states, SSB frame), `summary.txt` / `result.json` (per-source MCMC
@@ -103,8 +106,8 @@ Both waveform stages need the observation's `components.npz` (the injected signa
 
 ## Run times (H100)
 
-| pipeline           | training (`TIMEOUT` cap) | after training    | Slurm time limit |
-|--------------------|--------------------------|-------------------|------------------|
-| Radler / injection | 4 h (4 h)                | refine + NIS ~1 h | 6.5 h            |
-| 2 sources          | 3–5 h (5 h)              | Gibbs ~1 h        | 9 h              |
-| 3 sources          | ~5.7 h (6.5 h)           | Gibbs ~1.5 h      | 11 h             |
+| pipeline           | training (`TIMEOUT` cap) | after training      | whole job          | Slurm time limit |
+|--------------------|--------------------------|---------------------|--------------------|------------------|
+| Radler / injection | ~1 h (4 h)               | refine + NIS ~20 min | ~1.3 h (1–2.5 h)  | 6.5 h            |
+| 2 sources          | ~7 h (16 h)              | Gibbs ~2 h          | ~9 h               | 22 h             |
+| 3 sources          | ~14 h (16 h)             | Gibbs ~3 h          | ~17 h              | 22 h             |

@@ -35,8 +35,9 @@ A run directory, as falcon and [`scripts/pipeline.sh`](../scripts.md) write it, 
 ```
 
 - **Config and structure.** The config is resolved into a plain dict. The estimator nodes and the training frame
-  come from [`config.py`](config.md) (`estimator_nodes`, `frame_of`).
-- **Prior.** One source: the node's falcon prior. N sources: [`priors.ChainPrior`](priors.md), whose latent is the
+  come from [`config.py`](config.md) (`estimator_nodes`, `frame_of`). For N sources, `prior` and `falcon_draws`
+  first run `check_tc_labelling` (absolute t_c + `priors.OrderedTc`) and raise `ValueError` if it fails.
+- **Prior.** One source: the node's falcon prior. N sources: [`priors.JointPrior`](priors.md), whose latent is the
   node latents side by side and whose output is the joint z `(rows, 11 N)` with absolute merger times.
 - **Box.** The node boxes stacked; column 5 (t_c) of every source is the `tc_range` of the `s` node.
 - **Observation.** The file named by `graph.x.observed`, looked up against the run directory, the repository root

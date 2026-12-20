@@ -3,7 +3,7 @@
 The priors of the project beyond falcon's own `Product`:
 
 - `OrderedTc`, the top-level `constraint:` of the multi-source configs, which labels the sources by merger order;
-- `ChainPrior`, the joint prior of an N-source run (built by [`run.py`](run.md) as `Run.prior`);
+- `JointPrior`, the joint prior of an N-source run (built by [`run.py`](run.md) as `Run.prior`);
 - `block_product_prior`, the prior the Gibbs sampler (`gibbs.py`) moves in;
 - `from_spec`, `bounds_of`: a prior and its box from a config entry.
 
@@ -33,7 +33,7 @@ cfg = yaml.safe_load(open("config_3src.yml"))
 graph = cfg["graph"]
 node_priors = [P.from_spec(graph[n]["simulator"])[0] for n in ("z1", "z2", "z3")]
 
-cp = P.ChainPrior(node_priors, tc_param="absolute")        # joint prior of the 3 nodes
+cp = P.JointPrior(node_priors)                              # joint prior of the 3 nodes
 u = torch.randn(1000, cp.param_dim, dtype=torch.float64)    # param_dim = 27
 z = cp.forward(u)                                           # (1000, 33) float64; t_c not yet ordered
 
@@ -59,7 +59,7 @@ The training prior of the merger times is therefore uniform on the ordered simpl
 so each node flow learns the marginal posterior of its own source. The joint posterior with all cross-source
 correlations comes from the Gibbs stage. The order is checked in the training frame (L-frame by default).
 
-**`ChainPrior`.** The joint latent is the concatenation of the node latents, `u = [u_1 | ... | u_N]` (9 columns
+**`JointPrior`.** The joint latent is the concatenation of the node latents, `u = [u_1 | ... | u_N]` (9 columns
 each). `forward` maps each block with its node prior and joins the 11-column blocks; `inverse` does the reverse.
 It does not enforce the order: callers mask unordered rows with `coordinates.tc_ordered` (`Run.falcon_draws`).
 
@@ -69,8 +69,8 @@ marginalised. `gibbs.py` gives zero weight to states out of t_c order, so it sam
 ## Main classes and functions
 
 - `OrderedTc(nodes, column=5)`: callable on `{node: (n, 11) values}`, returns the `(n,)` mask of ordered rows.
-- `ChainPrior(priors, tc_range=TC_RANGE, tc_param)`: `param_dim` (9 N), `forward(u)`, `inverse(z)` (both in
-  `mode="standard_normal"` by default). Pass `tc_param="absolute"` (the configs' `graph.s.simulator.tc_param`).
+- `JointPrior(priors)`: `param_dim` (9 N), `forward(u)`, `inverse(z)` (both in `mode="standard_normal"` by
+  default).
 - `block_product_prior(node_spec, n_sources)`: the Gibbs prior, a falcon `Product` with `param_dim` 9 N.
 - `from_spec(spec)`: `(prior, kwargs)` from a `graph.<node>.simulator` entry (`_target_` + arguments).
 - `bounds_of(spec)`: the `(columns, 2)` box `[p1, p2]` of every `priors` entry.

@@ -31,7 +31,7 @@
 #   EXISTING_RUN_JOB  Slurm job id of a training job (SKIP_POST=1): EXISTING_RUN = its run directory in OUTPUT_BASE
 #   SKIP_POST       1 = stop after falcon training
 #   MAX_RESUMES     relaunches of a crashed falcon training on its per-round checkpoints (3); RESUME_MIN_LEFT (300 s)
-#   GIBBS_ARGS      extra src/gibbs.py arguments (e.g. "--sweeps 300 --burn 50", "--reuse-flows <dir>")
+#   GIBBS_ARGS      extra src/gibbs.py arguments (e.g. "--chains 256", "--reuse-flows <dir>")
 #   COMPARE_ARGS    extra src/plot.py compare arguments (e.g. "--ns ns.npz --ns-recon ns_recon.npz")
 #   LAYOUT          1gpu | 2gpu (2gpu: train + proposal on one GPU, simulators + tokenizer on the other)
 #   LOCAL_12GB      1 = memory settings of the 12 GB workstation runs (smaller chunks, buffer in host memory, one

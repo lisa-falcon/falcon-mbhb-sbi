@@ -19,8 +19,8 @@ Changes (the model and its settings stay those of SRC):
 * --observed / env OBSERVED: graph.x.observed (an injection's x_obs.npy);  --noise-seed / env NOISE_SEED:
   graph.x.simulator.seed (an injection's own training-noise seed)
 * ray.init.include_dashboard = false
-* N sources: checks that the t_c labelling is consistent -- graph.s.simulator.tc_param "absolute" (every node's
-  column 5 = its own t_c) needs the top-level constraint priors.OrderedTc over all nodes; "chain" takes none
+* N sources: checks the t_c labelling -- graph.s.simulator.tc_param "absolute" (every node's column 5 = its own
+  t_c, the default) with the top-level constraint priors.OrderedTc over all nodes
 """
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ import yaml
 
 FRAME_TARGETS = {
     "single": {"lframe": "simulator.CleanSignalLframe", "ssb": "simulator.CleanSignal"},
-    "chain": {"lframe": "simulator.CleanSignalChainLframe", "ssb": "simulator.CleanSignalChain"},
+    "multi": {"lframe": "simulator.CleanSignalChainLframe", "ssb": "simulator.CleanSignalChain"},
 }
 SVD_TARGETS = ("falcon.embeddings.DynamicSVD", "model.FastDynamicSVD")
 DETERMINISTIC_SIM_NODES = ("s", "tokens")      # outputs depend on the inputs only (no random stream)
@@ -107,21 +107,14 @@ def check_tc_labelling(cfg: dict) -> str:
     nodes = estimator_nodes(graph)
     if len(nodes) == 1:
         return ""
-    tc_param = str(graph["s"]["simulator"].get("tc_param", "chain"))
+    tc_param = str(graph["s"]["simulator"].get("tc_param", "absolute"))
+    if tc_param != "absolute":
+        raise ValueError(f"graph.s.simulator.tc_param must be absolute, got {tc_param!r}")
     con = cfg.get("constraint")
-    if tc_param == "absolute":
-        if not con or con.get("_target_") != "priors.OrderedTc" or list(con.get("nodes", [])) != nodes:
-            raise ValueError(f"tc_param absolute needs `constraint: {{_target_: priors.OrderedTc, nodes: {nodes}}}`"
-                             f" (got {con})")
-        for n in nodes:
-            if "min_of" in graph[n]["simulator"]:
-                raise ValueError(f"tc_param absolute: node {n} must have the plain uniform t_c prior (no min_of)")
-    elif tc_param == "chain":
-        if con:
-            raise ValueError("tc_param chain (v_k columns) must not have a t_c order constraint")
-    else:
-        raise ValueError(f"graph.s.simulator.tc_param must be absolute or chain, got {tc_param!r}")
-    return f"t_c labelling {tc_param}" + (" + OrderedTc constraint" if con else "")
+    if not con or con.get("_target_") != "priors.OrderedTc" or list(con.get("nodes", [])) != nodes:
+        raise ValueError(f"{len(nodes)} sources need `constraint: {{_target_: priors.OrderedTc, nodes: {nodes}}}`"
+                         f" (got {con})")
+    return f"t_c labelling {tc_param} + OrderedTc constraint"
 
 
 def derive(cfg: dict, *, frame=None, sim_actors=None, observed=None, noise_seed=None, **fast) -> tuple:

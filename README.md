@@ -69,7 +69,7 @@ srun --partition=gpu_h100 --ntasks=1 --gpus=1 --cpus-per-task=4 --time=00:10:00 
 
 ```bash
 cd ~/falcon-mbhb-sbi
-python -m pytest tests -q                                   # CPU, ~2 min; expected: 47 passed, 2 skipped (no lisabeta, no LDC file)
+python -m pytest tests -q                                   # CPU, ~2 min; expected: 41 passed, 2 skipped (no lisabeta, no LDC file)
 FALCON_PREFLIGHT_ONLY=1 bash submit_radler.sbatch           # local GPU: the same GPU check through the pipeline script
 ```
 
@@ -123,7 +123,8 @@ export SMOKE=1; sbatch --export=ALL --time=01:00:00 submit_radler.sbatch; unset 
 
 The logs are in `output/slurm/<name>_<jobid>.out`. Check the queue with `squeue -u $USER` and cancel a job with
 `scancel <jobid>`. The `#SBATCH --account/--partition` lines are those of Snellius (gpu_h100); adapt them to your
-cluster. Radler takes about 5 to 5.5 h on an H100 (4 h training + about 1 h refinement), within the 6.5 h limit.
+cluster. On an H100, Radler and each injection take about 1.3 h (training + refinement), two sources about 9 h and
+three sources about 17 h (training + Gibbs); run times per stage: [docs/pipelines.md](docs/pipelines.md).
 
 ### Option B: on a local GPU without Slurm, with `bash`
 
@@ -143,9 +144,9 @@ LOCAL_12GB=1 SMOKE=1 nohup bash submit_radler.sbatch > output/slurm/radler_smoke
 LOCAL_12GB=1 nohup bash submit_radler.sbatch > output/slurm/radler_local_$(date +%y%m%d-%H%M%S).out 2>&1 &
 # 2. injections: one per call (each about as long as Radler)
 LOCAL_12GB=1 INJECTION=13 nohup bash submit_injections.sbatch > output/slurm/inj013_local.out 2>&1 &
-# 3. two sources (5 h training, then Gibbs, waveforms and the figure)
+# 3. two sources (training, then Gibbs, waveforms and the figure)
 LOCAL_12GB=1 nohup bash submit_2src.sbatch > output/slurm/2src_local_$(date +%y%m%d-%H%M%S).out 2>&1 &
-# 4. three sources (6.5 h training, then Gibbs, waveforms and the figure)
+# 4. three sources (training, then Gibbs, waveforms and the figure)
 LOCAL_12GB=1 nohup bash submit_3src.sbatch > output/slurm/3src_local_$(date +%y%m%d-%H%M%S).out 2>&1 &
 
 tail -f output/slurm/radler_smoke_*.out          # follow a log (Ctrl+C stops following, not the job)

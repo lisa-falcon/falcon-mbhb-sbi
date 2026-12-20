@@ -42,26 +42,6 @@ def test_lframe_shift_is_small():
     assert np.abs(dt_s).max() < 600                     # light travel across 1 AU
 
 
-def test_chain_roundtrip():
-    rng = np.random.default_rng(3)
-    lo, hi = C.TC_RANGE
-    for n in (2, 3):
-        z = np.hstack([_z(20, 10 + k) for k in range(n)])
-        tc = np.sort(rng.uniform(lo, hi, (20, n)), axis=1)
-        for k in range(n):
-            z[:, 11 * k + C.TC_COL] = tc[:, k]
-        blocks = C.joint_to_chain(z)
-        assert all(np.all((b[:, C.TC_COL] >= 0) & (b[:, C.TC_COL] <= 1)) for b in blocks[1:])
-        assert np.allclose(C.chain_to_joint(blocks), z, atol=1e-15)
-
-
-def test_chain_rejects_unordered():
-    z = np.hstack([_z(1, 0), _z(1, 1)])
-    z[0, 5], z[0, 16] = 1e-4, -1e-4
-    with pytest.raises(ValueError):
-        C.joint_to_chain(z)
-
-
 def test_theta11_roundtrip():
     z = _z(30, 4)
     back = C.theta11_to_z(C.z_to_theta11(z))
@@ -86,10 +66,10 @@ def test_absolute_blocks_roundtrip():
     rng = np.random.default_rng(3)
     for n in (2, 3):
         z = rng.normal(size=(50, 11 * n))
-        blocks = C.joint_to_blocks(z, "absolute")
+        blocks = C.joint_to_blocks(z)
         assert len(blocks) == n
-        assert np.array_equal(C.blocks_to_joint(blocks, "absolute"), z)
+        assert np.array_equal(C.blocks_to_joint(blocks), z)
         tc = z[:, C.TC_COL::C.N_COLS]
         assert np.array_equal(C.tc_ordered(z), (np.diff(tc, axis=1) >= 0).all(1))
     with pytest.raises(ValueError):
-        C.blocks_to_joint([z[:, :11]], "nope")
+        C.blocks_to_joint([z[:, :10]])

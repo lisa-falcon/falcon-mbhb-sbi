@@ -12,14 +12,11 @@ Frames. Columns 5-8 (t_c, lambda, sin_beta, psi) are SSB coordinates or LISA-fra
 are trained in the L-frame by default (the sky reflections of LISA share one t_L there); truths, reports and the
 likelihood use the SSB frame. ``lframe_to_ssb_z`` / ``ssb_to_lframe_z`` convert (lisabeta's formulas, ported; constellation phase 0).
 
-Multi-source runs train one estimator node per source ("distributed"). The sources are labelled by t_c order, in
-one of two parameterisations of column 5 (graph.s.simulator.tc_param):
-    absolute (default of the configs): node k column 5 = t_ck itself, every node prior uniform on [lo, hi]; the order
-        t_c1 <= ... <= t_cN is imposed by falcon's latent constraint (priors.OrderedTc: draws out of order are dropped
-        before simulation), so no node's variables depend on another node's.
-    chain: node 1 column 5 = t_c1; node k > 1 column 5 = v_k in [0, 1], t_ck = t_c(k-1) + v_k (hi - t_c(k-1)).
-``blocks_to_joint`` / ``joint_to_blocks`` convert between the per-node blocks and the joint (rows, 11 N) z
-(``chain_to_joint`` / ``joint_to_chain`` for the chain parameterisation).
+Multi-source runs train one estimator node per source ("distributed"). Node k's column 5 is the absolute merger
+time t_ck, every node prior uniform on [lo, hi]; the sources are labelled by t_c order t_c1 <= ... <= t_cN, which
+falcon's latent constraint imposes (priors.OrderedTc: draws out of order are dropped before simulation), so no
+node's variables depend on another node's. ``blocks_to_joint`` / ``joint_to_blocks`` convert between the per-node
+blocks and the joint (rows, 11 N) z; ``tc_ordered`` marks the ordered rows.
 
 The bridge to mbhb_ns (the physics package of blackjax-mbhb), ``z_to_theta11`` / ``theta11_to_z``, is the only place
 where its conventions appear: (psi, iota) -> (-psi, pi - iota), phi_c shifted by PHASE_ANCHOR, t_c anchored at TC_ABS.
@@ -43,7 +40,6 @@ PHASE_ANCHOR = 0.758773                              # falcon phi0 = mbhb_ns phi
 CONSTELLATION_PHASE = 0.0                            # L-frame convention
 TC_RANGE = (-6.0 * HOUR_YR, 6.0 * HOUR_YR)           # the t_c prior of every config: +/- 6 h
 FRAMES = ("lframe", "ssb")
-TC_PARAMS = ("absolute", "chain")
 
 
 # ---------------------------------------------------------------------------------------------- column helpers
@@ -175,38 +171,8 @@ def to_frame(z_ssb, frame: str) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------------------------- distributed nodes
-def chain_to_joint(blocks, tc_range=TC_RANGE) -> np.ndarray:
-    """Per-node blocks [z1 (t_c1), z2 (v_2), ...] -> joint (rows, 11 N) z with absolute, ordered t_c (float64)."""
-    lo, hi = (float(v) for v in tc_range)
-    blocks = [np.array(np.atleast_2d(np.asarray(b, dtype=np.float64)), copy=True) for b in blocks]
-    for b in blocks:
-        if b.shape[1] != N_COLS:
-            raise ValueError(f"each source block must have {N_COLS} columns, got {b.shape}")
-    tc = blocks[0][:, TC_COL]
-    for b in blocks[1:]:
-        tc = tc + np.clip(b[:, TC_COL], 0.0, 1.0) * (hi - tc)
-        b[:, TC_COL] = tc
-    return np.concatenate(blocks, axis=1)
-
-
-def joint_to_chain(z, tc_range=TC_RANGE) -> list:
-    """Inverse of chain_to_joint: joint (rows, 11 N) z with ordered t_c -> per-node blocks."""
-    lo, hi = (float(v) for v in tc_range)
-    blocks = split_sources(z)
-    tcs = [b[:, TC_COL].copy() for b in blocks]
-    for k in range(1, len(blocks)):
-        if np.any(tcs[k] < tcs[k - 1]):
-            raise ValueError(f"t_c of source {k + 1} is before source {k}: not an ordered joint z")
-        blocks[k][:, TC_COL] = (tcs[k] - tcs[k - 1]) / (hi - tcs[k - 1])
-    return blocks
-
-
-def blocks_to_joint(blocks, tc_param: str = "chain", tc_range=TC_RANGE) -> np.ndarray:
-    """Per-node blocks -> joint (rows, 11 N) z with absolute t_c (float64), for either t_c parameterisation."""
-    if tc_param == "chain":
-        return chain_to_joint(blocks, tc_range)
-    if tc_param != "absolute":
-        raise ValueError(f"tc_param must be one of {TC_PARAMS}, got {tc_param!r}")
+def blocks_to_joint(blocks) -> np.ndarray:
+    """Per-node blocks [z1, z2, ...] (rows, 11) -> joint (rows, 11 N) z (float64)."""
     blocks = [np.atleast_2d(np.asarray(b, dtype=np.float64)) for b in blocks]
     for b in blocks:
         if b.shape[1] != N_COLS:
@@ -214,12 +180,8 @@ def blocks_to_joint(blocks, tc_param: str = "chain", tc_range=TC_RANGE) -> np.nd
     return np.concatenate(blocks, axis=1)
 
 
-def joint_to_blocks(z, tc_param: str = "chain", tc_range=TC_RANGE) -> list:
-    """Inverse of blocks_to_joint (absolute: no order check; the prior/likelihood code masks unordered rows)."""
-    if tc_param == "chain":
-        return joint_to_chain(z, tc_range)
-    if tc_param != "absolute":
-        raise ValueError(f"tc_param must be one of {TC_PARAMS}, got {tc_param!r}")
+def joint_to_blocks(z) -> list:
+    """Inverse of blocks_to_joint (no order check: callers mask unordered rows with tc_ordered)."""
     return [b.copy() for b in split_sources(np.asarray(z, dtype=np.float64))]
 
 

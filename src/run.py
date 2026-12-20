@@ -5,7 +5,7 @@
     <run dir>/samples/posterior/*.npz    falcon's posterior readout, one draw per file (keys = node names)
 
 ``Run(run_dir)`` gives the training frame, the estimator nodes and number of sources, the prior in the flows' latent
-space (falcon Product for one source, priors.ChainPrior for N), the SSB prior box, the observation, falcon's posterior
+space (falcon Product for one source, priors.JointPrior for N), the SSB prior box, the observation, falcon's posterior
 draws in SSB coordinates, and the trained conditional flows with the embedded observation.
 """
 from __future__ import annotations
@@ -85,16 +85,13 @@ class Run:
     def tc_range(self) -> tuple:
         return tuple(self.graph["s"]["simulator"].get("tc_range", C.TC_RANGE))
 
-    @property
-    def tc_param(self) -> str:
-        """How the nodes' column 5 holds t_c: "absolute" (t_ck, the configs) or "chain" (v_k)."""
-        return str(self.graph["s"]["simulator"].get("tc_param", "chain"))
-
     @cached_property
     def prior(self):
-        """The latent <-> z map of the flows: falcon Product (one source) or priors.ChainPrior (joint z of N)."""
+        """The latent <-> z map of the flows: falcon Product (one source) or priors.JointPrior (joint z of N)."""
+        if self.n_sources > 1:
+            CFG.check_tc_labelling(self.config)         # absolute t_c + the OrderedTc constraint
         node_priors = [P.from_spec(self.graph[n]["simulator"])[0] for n in self.nodes]
-        return node_priors[0] if self.n_sources == 1 else P.ChainPrior(node_priors, self.tc_range, self.tc_param)
+        return node_priors[0] if self.n_sources == 1 else P.JointPrior(node_priors)
 
     @cached_property
     def bounds(self) -> np.ndarray:
@@ -137,14 +134,15 @@ class Run:
     def falcon_draws(self, ssb: bool = True) -> np.ndarray:
         """falcon's posterior draws (samples/posterior) as the joint (rows, 11 N) z, in the SSB frame (ssb=False: the
         training frame). For N sources every saved draw holds one independent draw per node (the product of the
-        nodes' marginal posteriors); with tc_param "absolute" falcon's constraint keeps them in t_c order, and any
-        rows out of order are dropped here."""
+        nodes' marginal posteriors); falcon's constraint keeps them in t_c order, and any rows out of order are
+        dropped here."""
         files = sorted((self.dir / "samples" / "posterior").glob("*.npz"))
         if not files:
             raise FileNotFoundError(f"{self.dir}: no samples/posterior/*.npz")
         blocks = [np.stack([np.atleast_1d(np.load(f)[n]) for f in files]).astype(np.float64) for n in self.nodes]
-        z = blocks[0] if self.n_sources == 1 else C.blocks_to_joint(blocks, self.tc_param, self.tc_range)
-        if self.n_sources > 1 and self.tc_param == "absolute":
+        z = blocks[0] if self.n_sources == 1 else C.blocks_to_joint(blocks)
+        if self.n_sources > 1:
+            CFG.check_tc_labelling(self.config)         # absolute t_c + the OrderedTc constraint
             ok = C.tc_ordered(z)
             if not ok.all():
                 print(f"[run] {self.dir.name}: {int((~ok).sum())} of {len(z)} falcon draws out of t_c order dropped")

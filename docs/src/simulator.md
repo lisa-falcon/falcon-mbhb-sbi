@@ -74,8 +74,9 @@ observation, the eigenvalues, the per-component noise std, the basis and the sim
   `clean_td`, `noise_td` (unwhitened A/E), `process_td` (the window chain) and `reference_clean` (a NumPy check).
 - `pipeline(signal_padding=1)`: the process-wide cached `ObservationPipeline` (jit compilation is slow).
 - `CleanSignal`, `CleanSignalLframe`: one source, `simulate_batch(batch_size, z)`.
-- `CleanSignalChain`, `CleanSignalChainLframe(tc_range, tc_param)`: N sources, `simulate_batch(batch_size, *zs)`;
-  the configs set `tc_param: absolute`.
+- `CleanSignalChain`, `CleanSignalChainLframe(tc_range, tc_param="absolute")`: N sources,
+  `simulate_batch(batch_size, *zs)`; column 5 of every block is that source's t_c, and `tc_range` is the nodes'
+  t_c prior range (read by `run.py` for the prior box).
 - `AddNoise(seed=0)`: `simulate_batch(batch_size, s, z)`; `seed=None` draws a seed from the OS.
 - `whiten_ldc_window(window)`: LDC window (`mbhb_ns.ldc.load_merger_window`) -> `(2, 8640)` float32.
 - `simulate_dataset(theta, frame, x_obs, *, seed, n_components, n_basis, batch, signal_padding=1)`.

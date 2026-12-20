@@ -15,7 +15,8 @@
 #
 # The injection campaign: one injection per GPU as a Slurm array, the array index is the injection number (task 13
 # runs data/injections/injection_013). Each task: falcon training (4 h) -> refinement + NIS -> final figure, with the
-# Radler config (config_1src.yml) and the injection's own observation and training-noise seed (meta.json).
+# Radler config (config_1src.yml) and the injection's own observation and training-noise seed (meta.json);
+# injections 2, 61 and 68 with buffer.max_samples=96000, as in the paper.
 #
 #     python src/data.py --injections 100          # once: data/injections/ (CPU, < 1 min)
 #     sbatch submit_injections.sbatch          # all 100, at most 24 at a time
@@ -37,7 +38,9 @@ INJ="$REPO/data/injections/injection_$NNN"
     echo "FATAL: no injection $NNN ($INJ): python src/data.py --injections 100" >&2; exit 1; }
 OUTPUT_BASE="${OUTPUT_BASE:-$REPO/output/injections}"
 NOISE_SEED="$(sed -n 's/.*"training_noise_seed": *\([0-9]*\).*/\1/p' "$INJ/meta.json")"
-export OUTPUT_BASE CONFIG="${CONFIG:-config_1src.yml}" OBSERVED="$INJ/x_obs.npy" NOISE_SEED TRUTH="$INJ/z_true.npy"
+# the paper trained injections 2, 61 and 68 with a 96000-row buffer (config_1src.yml: 64000)
+case "$NNN" in 002|061|068) OVERRIDES="buffer.max_samples=96000${OVERRIDES:+ $OVERRIDES}" ;; esac
+export OUTPUT_BASE CONFIG="${CONFIG:-config_1src.yml}" OBSERVED="$INJ/x_obs.npy" NOISE_SEED TRUTH="$INJ/z_true.npy" OVERRIDES="${OVERRIDES:-}"
 export TAG="${TAG:-inj$NNN${FRAME:+_$FRAME}}" TIMEOUT="${TIMEOUT:-14400}"
 echo "[$(date +%T)] injection $NNN (training noise seed $NOISE_SEED) -> $OUTPUT_BASE"
 exec bash "$REPO/scripts/pipeline.sh"

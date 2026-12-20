@@ -23,8 +23,8 @@ theta = C.z_to_theta11(z)                # (1, 11) mbhb_ns parameters (imports m
 
 z3 = np.load("data/three_source_ovl/z_true.npy")     # (33,) SSB truths of 3 sources
 z3_l = C.to_frame(z3, "lframe")                       # (1, 33), source by source; C.to_ssb goes back
-blocks = C.joint_to_blocks(z3_l, "absolute")          # 3 node blocks (1, 11)
-ok = C.tc_ordered(C.blocks_to_joint(blocks, "absolute"))   # (1,) True: t_c1 <= t_c2 <= t_c3
+blocks = C.joint_to_blocks(z3_l)                     # 3 node blocks (1, 11)
+ok = C.tc_ordered(C.blocks_to_joint(blocks))          # (1,) True: t_c1 <= t_c2 <= t_c3
 C.free_cols(3)                                        # the 27 free columns of a 3-source z
 ```
 
@@ -81,8 +81,7 @@ IMRPhenomXHM module.
 - `ssb_to_lframe_z(z)`, `lframe_to_ssb_z(z)`: one source `(rows, 11)`; only columns 5-8 change.
 - `to_ssb(z, frame)`, `to_frame(z_ssb, frame)`: N sources, `frame` is `"lframe"` or `"ssb"`.
 - `ssb_params_to_lframe`, `lframe_params_to_ssb`: the lisabeta formulas on (t [s], lambda, beta, psi).
-- `blocks_to_joint(blocks, tc_param)`, `joint_to_blocks(z, tc_param)`: node blocks <-> joint z; pass the run's
-  `tc_param` (`"absolute"` in the configs).
+- `blocks_to_joint(blocks)`, `joint_to_blocks(z)`: node blocks <-> joint z.
 - `tc_ordered(z)`: `(rows,)` mask of rows with ordered merger times.
 - `import_mbhb_ns()`: the only way to import mbhb_ns.
 - `z_to_theta11(z)`, `theta11_to_z(theta)`: z (SSB) <-> mbhb_ns parameters.

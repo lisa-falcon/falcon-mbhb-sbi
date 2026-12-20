@@ -41,7 +41,7 @@ All are optional environment variables. The sbatch files set the ones marked *sb
 |---|---|---|
 | `CONFIG` | `config_1src.yml` (*sbatch*) | falcon config |
 | `TAG` | `run` (*sbatch*: `radler`, `injNNN`, `2src_ovl`, `3src_ovl`, plus `_<FRAME>` if set) | run name; `_smoke` (with `SMOKE=1`) and `_<unix time>` are appended |
-| `TIMEOUT` | 14400 (*sbatch*: 14400, 14400, 18000, 23400) | falcon training time in s; `SMOKE=1`: 900 |
+| `TIMEOUT` | 14400 (*sbatch*: 14400, 14400, 57600, 57600) | falcon training time in s; `SMOKE=1`: 900 |
 | `OUTPUT_BASE` | `output` (injections: `output/injections`) | where the run directories go; Slurm logs always go to `output/slurm/` |
 | `INJECTION` | the Slurm array index | `submit_injections.sbatch` only: the injection number without Slurm |
 | `OBSERVED` | the config's `graph.x.observed` (*sbatch* for injections) | observation `.npy` |
@@ -54,7 +54,7 @@ All are optional environment variables. The sbatch files set the ones marked *sb
 | `EXISTING_RUN_JOB` | – | Slurm job id of a training job: `EXISTING_RUN` = its run directory in `OUTPUT_BASE` |
 | `SKIP_POST` | 0 | 1 = stop after training |
 | `MAX_RESUMES`, `RESUME_MIN_LEFT` | 3, 300 | relaunches of a crashed training; no relaunch with less than this many seconds left |
-| `GIBBS_ARGS` | – | extra arguments of `src/gibbs.py`, e.g. `--sweeps 300 --burn 50` |
+| `GIBBS_ARGS` | – | extra arguments of `src/gibbs.py`, e.g. `--chains 256` |
 | `COMPARE_ARGS` | – | extra arguments of `src/plot.py compare`, e.g. `--ns ns.npz` |
 | `LOCAL_12GB` | 0 | 1 = 12 GB GPU profile (below) |
 | `LAYOUT` | `1gpu` | `2gpu` = training on one GPU, simulators on the other (one-source configs) |

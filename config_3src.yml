@@ -43,7 +43,7 @@ paths:
 
 buffer:
   min_samples: 8000             # initial prior draw, and the prune floor
-  max_samples: 64000
+  max_samples: 128000
   validation_fraction: 0.2
   simulate_when_full: false
   simulate_while_training: false  # with wait_for_sims: every round sees exactly 4000 new draws from its region
@@ -84,7 +84,10 @@ graph:
       batch_size: 128
       discard_samples: true     # prune the buffer outside the new proposal region (round acceptance)
       wait_for_sims: 4000       # a round starts once 4000 simulations from the last published region arrived
-      cache_on_device: true     # training buffer on the GPU (~9.5 GB at 64000 rows); false on small GPUs
+      cache_on_device: false    # training buffer in host memory (128000 rows)
+      val_batch_size: 2048      # rows per validation batch
+      embed_chunk: 256          # rows per embedding pass outside the training steps
+      eval_chunk: 4096          # rows per pass when sampling or evaluating densities
       # ---- networks q_c (conditional) and q_m (marginal): VelocityField(hidden, layers, time_dim)
       hidden: 512
       layers: 6
@@ -144,7 +147,7 @@ graph:
       num_train_gpus: 0.12
       num_sample_gpus: 0.1
       num_train_cpus: 2
-      num_sample_cpus: 2
+      num_sample_cpus: 1
 
   z2:
     # source 2 (merger 2 in time order, absolute t_c2)
@@ -178,7 +181,10 @@ graph:
       batch_size: 128
       discard_samples: true     # prune the buffer outside the new proposal region (round acceptance)
       wait_for_sims: 4000       # a round starts once 4000 simulations from the last published region arrived
-      cache_on_device: true     # training buffer on the GPU (~9.5 GB at 64000 rows); false on small GPUs
+      cache_on_device: false    # training buffer in host memory (128000 rows)
+      val_batch_size: 2048      # rows per validation batch
+      embed_chunk: 256          # rows per embedding pass outside the training steps
+      eval_chunk: 4096          # rows per pass when sampling or evaluating densities
       # ---- networks q_c (conditional) and q_m (marginal): VelocityField(hidden, layers, time_dim)
       hidden: 512
       layers: 6
@@ -238,7 +244,7 @@ graph:
       num_train_gpus: 0.12
       num_sample_gpus: 0.1
       num_train_cpus: 2
-      num_sample_cpus: 2
+      num_sample_cpus: 1
 
   z3:
     # source 3 (merger 3 in time order, absolute t_c3; the LATEST merger)
@@ -272,7 +278,10 @@ graph:
       batch_size: 128
       discard_samples: true     # prune the buffer outside the new proposal region (round acceptance)
       wait_for_sims: 4000       # a round starts once 4000 simulations from the last published region arrived
-      cache_on_device: true     # training buffer on the GPU (~9.5 GB at 64000 rows); false on small GPUs
+      cache_on_device: false    # training buffer in host memory (128000 rows)
+      val_batch_size: 2048      # rows per validation batch
+      embed_chunk: 256          # rows per embedding pass outside the training steps
+      eval_chunk: 4096          # rows per pass when sampling or evaluating densities
       # ---- networks q_c (conditional) and q_m (marginal): VelocityField(hidden, layers, time_dim)
       hidden: 512
       layers: 6
@@ -332,7 +341,7 @@ graph:
       num_train_gpus: 0.12
       num_sample_gpus: 0.1
       num_train_cpus: 2
-      num_sample_cpus: 2
+      num_sample_cpus: 1
 
   s:
     # clean whitened A/E signal (2, 8640), summed over the sources (simulator.py)

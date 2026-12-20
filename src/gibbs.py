@@ -52,7 +52,7 @@ from refine import recipe as refine_recipe
 from report import log
 from run import DEV, Run
 
-DEFAULTS = dict(chains=512, K=8, sweeps=120, burn=20, refresh=10, grid=5760, ode_steps=64, seed=20261209,
+DEFAULTS = dict(chains=512, K=8, sweeps=300, burn=60, refresh=20, grid=5760, ode_steps=64, seed=20261209,
                 ll_gap=1000.0)
 BLOCK_SIMS, BLOCK_STEPS, BLOCK_MINUTES = 1_000_000, 400_000, 20
 

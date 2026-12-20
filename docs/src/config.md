@@ -48,9 +48,9 @@ config.estimator_nodes(train_cfg["graph"])                           # ['z1', 'z
 1. **Frame.** Sets `graph.s.simulator._target_` to the clean-signal class of the frame
    ([`simulator.py`](simulator.md)): `CleanSignalLframe` / `CleanSignal` for one source, `CleanSignalChainLframe` /
    `CleanSignalChain` for N sources.
-2. **t_c labelling** (N sources). Checks that `graph.s.simulator.tc_param: absolute` comes with the top-level
-   `constraint: {_target_: priors.OrderedTc, nodes: [z1, ..., zN]}` over exactly the estimator nodes, and that each
-   node keeps a plain uniform t_c prior. Raises `ValueError` otherwise.
+2. **t_c labelling** (N sources). Checks that `graph.s.simulator.tc_param` is `absolute` (the default) and that
+   the top-level `constraint: {_target_: priors.OrderedTc, nodes: [z1, ..., zN]}` covers exactly the estimator
+   nodes. Raises `ValueError` otherwise (`check_tc_labelling`; `run.Run` runs the same check).
 3. **Fast estimator.** Every estimator node becomes `model.FastFlowMatching` with the `FAST_*` options above, and
    the one `DynamicSVD` in its embedding becomes `model.FastDynamicSVD`.
 4. **Simulator actors.** With `SIM_ACTORS = k > 1`, the nodes `s` and `tokens` get `num_actors: k` and their GPU

@@ -257,18 +257,21 @@ class CleanSignalLframe(CleanSignal):
 
 
 class CleanSignalChain(CleanSignal):
-    """Sum of the clean signals of N sources given as per-node blocks z1, z2, ... (coordinates.py): column 5 is the
-    absolute t_ck (tc_param "absolute", the configs) or the chain variable v_k (tc_param "chain")."""
+    """Sum of the clean signals of N sources given as per-node blocks z1, z2, ... (coordinates.py); column 5 of every
+    block is that source's absolute t_c.
 
-    def __init__(self, tc_range=C.TC_RANGE, tc_param: str = "chain", **kwargs):
+    tc_range: the t_c prior range of every node (run.py reads it for the joint prior box); tc_param: "absolute" (the
+    only parameterisation; config.py checks it comes with the priors.OrderedTc constraint)."""
+
+    def __init__(self, tc_range=C.TC_RANGE, tc_param: str = "absolute", **kwargs):
         super().__init__(**kwargs)
         self.tc_range = tuple(float(v) for v in tc_range)
-        if tc_param not in C.TC_PARAMS:
-            raise ValueError(f"tc_param must be one of {C.TC_PARAMS}, got {tc_param!r}")
+        if tc_param != "absolute":
+            raise ValueError(f"tc_param must be 'absolute', got {tc_param!r}")
         self.tc_param = tc_param
 
     def simulate_batch(self, batch_size: int, *zs) -> np.ndarray:
-        joint = C.blocks_to_joint(zs, self.tc_param, self.tc_range)
+        joint = C.blocks_to_joint(zs)
         n, rows = len(zs), len(joint)
         blocks = np.concatenate([self.ssb(b) for b in C.split_sources(joint)])      # one padded call, n * rows
         sig = self._padded(self._bp.clean, C.z_to_theta11(blocks))
@@ -310,7 +313,7 @@ class AddNoise(_Node):
 
 FRAME_TARGETS = {                                     # config targets per frame (config.py switches them)
     "single": {"lframe": "simulator.CleanSignalLframe", "ssb": "simulator.CleanSignal"},
-    "chain": {"lframe": "simulator.CleanSignalChainLframe", "ssb": "simulator.CleanSignalChain"},
+    "multi": {"lframe": "simulator.CleanSignalChainLframe", "ssb": "simulator.CleanSignalChain"},
 }
 
 

@@ -62,9 +62,10 @@ def test_tc_labelling_check():
     bad["constraint"]["nodes"] = ["z1", "z2"]
     with pytest.raises(ValueError):
         config.check_tc_labelling(bad)
-    old = copy.deepcopy(cfg)
-    old["graph"]["s"]["simulator"]["tc_param"] = "chain"
-    with pytest.raises(ValueError):                    # chain must not carry the order constraint
-        config.check_tc_labelling(old)
-    del old["constraint"]
-    assert "chain" in config.check_tc_labelling(old)
+    bad = copy.deepcopy(cfg)
+    bad["graph"]["s"]["simulator"]["tc_param"] = "relative"
+    with pytest.raises(ValueError):
+        config.check_tc_labelling(bad)
+    default = copy.deepcopy(cfg)
+    del default["graph"]["s"]["simulator"]["tc_param"]    # absolute is the default
+    assert "absolute" in config.check_tc_labelling(default)

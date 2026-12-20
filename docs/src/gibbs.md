@@ -12,8 +12,8 @@ Its `draws.npz` and `result.json` are read by [`reconstruction.py`](reconstructi
 ## How it is used
 
 ```bash
-python src/gibbs.py --run-dir RUNDIR [--out DIR] [--chains 512] [--K 8] [--sweeps 120] [--burn 20]
-                    [--refresh 10] [--ll-gap 1000] [--seed 20261209] [--reuse-flows DIR] [--smoke]
+python src/gibbs.py --run-dir RUNDIR [--out DIR] [--chains 512] [--K 8] [--sweeps 300] [--burn 60]
+                    [--refresh 20] [--ll-gap 1000] [--seed 20261209] [--reuse-flows DIR] [--smoke]
 python src/gibbs.py --rediagnose RUNDIR/gibbs        # recompute the MCMC diagnostics of an existing output
 ```
 
@@ -21,8 +21,8 @@ python src/gibbs.py --rediagnose RUNDIR/gibbs        # recompute the MCMC diagno
 |---|---|---|
 | `--chains` | 512 | parallel chains |
 | `--K` | 8 | candidates per i-SIR update (K - 1 fresh flow draws + the current state) |
-| `--sweeps`, `--burn` | 120, 20 | Gibbs sweeps (each updates every source once) and burn-in sweeps |
-| `--refresh` | 10 | burn-in sweeps in which the current state is left out of the candidates (capped at `--burn`) |
+| `--sweeps`, `--burn` | 300, 60 | Gibbs sweeps (each updates every source once) and burn-in sweeps |
+| `--refresh` | 20 | burn-in sweeps in which the current state is left out of the candidates (capped at `--burn`) |
 | `--ll-gap` | 1000 | likelihood floor and trapped-chain threshold (below) |
 | `--reuse-flows` | none | folder with `block_<k>.pt` files to load rather than train |
 | `--n-sims`, `--train-steps`, `--train-minutes` | 1 000 000, 400 000, 20 | block-flow simulations and training budget per source |
