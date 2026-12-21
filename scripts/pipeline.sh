@@ -38,7 +38,8 @@
 #                   actor per simulator node; 3 sources also FAST_GRAPH=0 FAST_EMBED_BF16=1)
 #   FALCON_PREFLIGHT_ONLY  1 = only check torch + JAX on the GPU
 #   FALCON_PY       python of the environment (default: python on PATH)
-#   FALCON_SRC      falcon source directory put first on PYTHONPATH (default ~/falcon-mbhb-sbi-ev/falcon/src)
+#   FALCON_SRC      a falcon source directory put first on PYTHONPATH (default: the falcon-sbi installed in the
+#                   environment)
 #   FALCON_CUDNN_LIB  directory with libcudnn.so.9 (>= 9.8) put in front of LD_LIBRARY_PATH (JAX 0.10 needs it)
 #   speed switches of src/config.py: FAST_COMPILE_EMBED (1), FAST_COMPILE_MODE (reduce-overhead), FAST_LADDER (1),
 #   FROZEN_PATIENCE (5), SIM_ACTORS (2), FAST_GRAPH (1), FAST_EMBED_BF16 (0), FAST_LADDER_EXACT (0)
@@ -46,7 +47,7 @@ set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO" || exit 1                                   # falcon resolves ./src and ./data/... against the CWD
 PY="${FALCON_PY:-$(command -v python)}"
-FALCON_SRC="${FALCON_SRC:-$HOME/falcon-mbhb-sbi-ev/falcon/src}"
+FALCON_SRC="${FALCON_SRC:-}"
 OUTPUT_BASE="${OUTPUT_BASE:-$REPO/output}"; [[ "$OUTPUT_BASE" = /* ]] || OUTPUT_BASE="$REPO/$OUTPUT_BASE"
 CONFIG="${CONFIG:-config_1src.yml}"; [[ "$CONFIG" = /* ]] || CONFIG="$REPO/$CONFIG"
 TIMEOUT="${TIMEOUT:-14400}"
@@ -57,10 +58,17 @@ TAG="${TAG:-run}$([ "$SMOKE" = "1" ] && echo _smoke)_$(date +%s)"
 export FAST_COMPILE_EMBED="${FAST_COMPILE_EMBED:-1}" FAST_COMPILE_MODE="${FAST_COMPILE_MODE:-reduce-overhead}"
 
 [ -x "$PY" ] || { echo "FATAL: no python at '$PY' -- activate the environment or export FALCON_PY" >&2; exit 1; }
-[ -f "$FALCON_SRC/falcon/estimators/flow_matching.py" ] || {
-    echo "FATAL: no falcon (with estimators/flow_matching.py) under FALCON_SRC=$FALCON_SRC" >&2; exit 1; }
+if [ -n "$FALCON_SRC" ]; then
+    [ -f "$FALCON_SRC/falcon/estimators/flow_matching.py" ] || {
+        echo "FATAL: no falcon (with estimators/flow_matching.py) under FALCON_SRC=$FALCON_SRC" >&2; exit 1; }
+fi
 [ -f "$CONFIG" ] || { echo "FATAL: no config $CONFIG" >&2; exit 1; }
 export PYTHONPATH="$FALCON_SRC" PYTHONNOUSERSITE=1 PYTHONUNBUFFERED=1
+"$PY" -c "import falcon.estimators.flow_matching" 2>/dev/null || {
+    echo "FATAL: $PY cannot import falcon: pip install --no-deps falcon-sbi==0.6.0a2 (README.md, Installation)" >&2; exit 1; }
+FALCON_VERSION="$("$PY" -c 'import falcon; print(falcon.__version__)' 2>/dev/null)"
+[ "$FALCON_VERSION" = "0.6.0a2" ] || echo "WARNING: falcon $FALCON_VERSION, not the tested falcon-sbi 0.6.0a2" \
+    "(pip install --no-deps falcon-sbi==0.6.0a2)" >&2
 if [ -n "${FALCON_CUDNN_LIB:-}" ]; then
     [ -f "$FALCON_CUDNN_LIB/libcudnn.so.9" ] || { echo "FATAL: no libcudnn.so.9 in FALCON_CUDNN_LIB=$FALCON_CUDNN_LIB" >&2; exit 1; }
     export LD_LIBRARY_PATH="$FALCON_CUDNN_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -145,7 +153,7 @@ graph.s.ray.num_sample_gpus=0.34 graph.x.ray.num_sample_gpus=0.33 graph.tokens.r
     trap cleanup_tmp EXIT
     echo "[$(stamp)] config $CONFIG ($NSRC source(s)) -> $TRAIN_CONFIG"
     echo "[$(stamp)] run dir $RUNDIR; timeout ${TIMEOUT}s; overrides: ${OVERRIDES:-none}"
-    echo "[$(stamp)] falcon $(git -C "$FALCON_SRC" rev-parse --short HEAD 2>/dev/null) ($FALCON_SRC)"
+    echo "[$(stamp)] falcon $("$PY" -c 'import falcon; print(falcon.__version__, falcon.__file__)' 2>/dev/null)"
     nvidia-smi -L || true
     "$PY" scripts/preflight.py || { echo "FATAL: GPU preflight failed" >&2; exit 1; }
     [ "${FALCON_PREFLIGHT_ONLY:-0}" = "1" ] && { echo "[$(stamp)] preflight passed."; exit 0; }

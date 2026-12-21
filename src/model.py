@@ -514,7 +514,7 @@ class FastFlowMatching(FlowMatching):
         self.compile_embedding = compile_embedding
         self.compile_mode = compile_mode
         self._compiled = []
-        # the fast falcon (huifang-lyu/falcon main) sums 0-d tensors on the device; older RoundTrainers need floats
+        # falcon-sbi 0.6.0a2 sums 0-d tensors on the device; RoundTrainers without log_every_steps need floats
         self._tensor_metrics = any(f.name == "log_every_steps" for f in fields(RoundConfig))
 
     def setup(self, simulator_instance, theta_key=None, condition_keys=None):

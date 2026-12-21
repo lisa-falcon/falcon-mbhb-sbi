@@ -8,8 +8,8 @@ themselves are described in [pipelines.md](pipelines.md); the commands are in th
 ## `scripts/pipeline.sh`
 
 1. **Set-up.** Changes to the repository root (falcon resolves `./src` and `./data/...` against it). Checks that
-   the python, the falcon source and the config exist. Puts `FALCON_SRC` on `PYTHONPATH` and `FALCON_CUDNN_LIB`
-   in front of `LD_LIBRARY_PATH`.
+   the python can import falcon (a warning if it is not falcon-sbi 0.6.0a2) and the config exists. Puts
+   `FALCON_SRC` (if set) on `PYTHONPATH` and `FALCON_CUDNN_LIB` in front of `LD_LIBRARY_PATH`.
 2. **Number of sources.** The number of estimator nodes in the config (`z` → 1, `z1 .. z3` → 3). It selects the
    one-source or the N-source branch after training.
 3. **Stage 0.** Creates `<run>` and writes `<run>/config_frozen.yml` with `src/config.py`.
@@ -60,7 +60,7 @@ All are optional environment variables. The sbatch files set the ones marked *sb
 | `LAYOUT` | `1gpu` | `2gpu` = training on one GPU, simulators on the other (one-source configs) |
 | `FALCON_PREFLIGHT_ONLY` | 0 | 1 = stop after the GPU check |
 | `FALCON_PY` | `python` on `PATH` | python of the environment |
-| `FALCON_SRC` | `~/falcon-mbhb-sbi-ev/falcon/src` | falcon source directory |
+| `FALCON_SRC` | – (the installed falcon-sbi) | a falcon source directory put first on `PYTHONPATH` |
 | `FALCON_CUDNN_LIB` | – | directory with `libcudnn.so.9` (≥ 9.8) |
 | `SIM_ACTORS` | the config's `sim_actors` (2) | Ray actors of the nodes `s` and `tokens` |
 | `FAST_COMPILE_EMBED`, `FAST_COMPILE_MODE` | 1, `reduce-overhead` | `torch.compile` of the transformer |

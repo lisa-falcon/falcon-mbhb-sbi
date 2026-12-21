@@ -77,4 +77,4 @@ basis vectors are aligned from one update to the next, so the basis changes smoo
 - **`GraphStep` outputs are overwritten** by the next replay: clone them if you keep them.
 - **Inside a captured step, update tensors in place.** Replacing a parameter or optimiser tensor makes the graph
   read stale memory without an error.
-- **Use the tested falcon** (tag `mbhb-sbi-v1`, README): the training config uses its region-ladder options.
+- **Use the tested falcon** (falcon-sbi 0.6.0a2, README): the training config uses its region-ladder options.

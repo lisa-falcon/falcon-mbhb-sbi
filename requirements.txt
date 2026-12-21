@@ -1,8 +1,9 @@
-# Tested versions (Python 3.11, CUDA 12), including every dependency of the four repositories in
-# ~/falcon-mbhb-sbi-ev. Install exactly as in README.md "Installation", three commands in this order:
+# Tested versions (Python 3.11, CUDA 12), including every dependency of falcon-sbi and of the three repositories in
+# ~/falcon-mbhb-sbi-ev. Install exactly as in README.md "Installation", four commands in this order:
 #
 #   pip install -r requirements.txt
-#   pip install --no-deps -e <ev>/falcon -e <ev>/fuge -e <ev>/GW_response -e <ev>/blackjax-mbhb
+#   pip install --no-deps falcon-sbi==0.6.0a2
+#   pip install --no-deps -e <ev>/fuge -e <ev>/GW_response -e <ev>/blackjax-mbhb
 #   pip install "jax[cuda12]==0.10.2" nvidia-cudnn-cu12==9.8.0.87
 #
 # Pins that matter:
@@ -11,7 +12,7 @@
 #   torch 2.5.1      CUDA 12 build. An unpinned torch resolves to a CUDA 13 build that needs NVIDIA driver >= 580.
 #   jax 0.10.2       here without its CUDA plugin. torch 2.5.1 declares cuDNN == 9.1 and the JAX CUDA plugin
 #                    declares cuDNN >= 9.8, so pip cannot resolve both in one command. blackjax-mbhb declares
-#                    jax[cuda12] too, hence --no-deps for the four repositories (their dependencies are all here).
+#                    jax[cuda12] too, hence --no-deps for falcon-sbi and the three repositories (their dependencies are all here).
 #                    The third command adds the plugin and cuDNN 9.8 (torch runs with it); pip then warns that
 #                    torch wants 9.1, which is expected. A later `pip install` that resolves torch would "repair"
 #                    that by upgrading torch to the CUDA 13 build: after any later pip install, run

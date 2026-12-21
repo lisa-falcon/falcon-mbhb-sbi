@@ -58,8 +58,8 @@ full buffer, or after 200 rounds. falcon then writes 5000 posterior draws.
 **N sources.** The config has one estimator node per source, `z1 .. zN`, all trained on the same simulations of the
 summed signal. Column 5 of every node is the absolute merger time t_c of its source, uniform on ±6 h
 (`graph.s.simulator.tc_param: absolute`). The top-level `constraint: priors.OrderedTc` makes falcon drop every
-latent draw whose t_c are out of order before it is simulated, so source k is the k-th merger (this needs falcon
-tag `mbhb-sbi-v1`). Each node learns the marginal posterior of its own source; stage 3 gives the joint posterior.
+latent draw whose t_c are out of order before it is simulated, so source k is the k-th merger (this needs falcon-sbi
+0.6.0a2). Each node learns the marginal posterior of its own source; stage 3 gives the joint posterior.
 
 ### Stage 2, one source: refinement + NIS
 
