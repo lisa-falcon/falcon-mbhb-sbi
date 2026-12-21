@@ -23,39 +23,30 @@ tests/                                                 CPU tests, run before eve
 
 ## Installation
 
-### 1. The three dependency repositories, in `~/falcon-mbhb-sbi-ev`
+### 1. Dependencies
 
-```bash
-mkdir -p ~/falcon-mbhb-sbi-ev && cd ~/falcon-mbhb-sbi-ev
-git clone git@github.com:cweniger/fuge.git                && git -C fuge checkout -q f0d1013            # chirp tokenizer + embeddings
-git clone git@github.com:james-alvey-42/blackjax-mbhb.git && git -C blackjax-mbhb checkout -q a0c42fe   # mbhb_ns / mbhb_sbi
-git clone git@github.com:Mauropieroni/GW_response.git     && git -C GW_response checkout -q 9f179a9     # LISA response of mbhb_ns
-```
-
-Each repository is checked out at the tested version below (a detached HEAD), so later commits on `main` do not
-change the code. falcon itself is installed from PyPI (`falcon-sbi`, step 2) at the tested version.
-
-| repository | used for | tested version |
+| dependency | used for | tested version |
 |---|---|---|
 | `falcon-sbi` (PyPI; [cweniger/falcon](https://github.com/cweniger/falcon)) | training loop, flows, priors, latent constraint, `falcon.cli launch` | 0.6.0a2 |
 | `cweniger/fuge` | `fuge.spectral` tokenizer, `fuge.nn` transformer embedding | f0d1013 |
 | `james-alvey-42/blackjax-mbhb` | `mbhb_ns` (PhenomD + LISA response + noise, LDC reader), `mbhb_sbi` (whitening) | a0c42fe |
 | `Mauropieroni/GW_response` | `gw_response`, the TDI response of mbhb_ns | 9f179a9 |
 
+blackjax-mbhb is a private repository: installing it needs read access to it and an SSH key registered with GitHub.
+
 ### 2. The Python environment
 
 Python 3.11, CUDA 12 (tested with NVIDIA driver 570). `requirements.txt` pins the tested versions of every
-library, including all dependencies of falcon and the three repositories. Run these commands in this order, each
-once, in a new environment:
+library, including falcon-sbi, fuge and GW_response (pinned to their commits) and all dependencies of
+blackjax-mbhb. Run these commands in this order, each once, in a new environment:
 
 ```bash
 conda create -n falcon-mbhb-sbi python=3.11 -y && conda activate falcon-mbhb-sbi
-cd ~/falcon-mbhb-sbi-ev
-pip install -r ~/falcon-mbhb-sbi/requirements.txt                                 # ~2 min
-pip install --no-deps falcon-sbi==0.6.0a2
-pip install --no-deps -e ./fuge -e ./GW_response -e ./blackjax-mbhb
+cd ~/falcon-mbhb-sbi
+pip install -r requirements.txt                                                   # ~2 min
+pip install --no-deps "mbhb-ns @ git+ssh://git@github.com/james-alvey-42/blackjax-mbhb.git@a0c42fe540b033a443e0d66fedafcde9fc28bddb"
 pip install "jax[cuda12]==0.10.2" nvidia-cudnn-cu12==9.8.0.87                     # last; its cuDNN "ERROR" is expected
-cd ~/falcon-mbhb-sbi && python scripts/preflight.py      # on a GPU machine; must end with "torch + JAX GPU computation: OK"
+python scripts/preflight.py      # on a GPU machine; must end with "torch + JAX GPU computation: OK"
 ```
 
 On a cluster without a GPU on the login node (Snellius), run the check on a GPU node:
