@@ -1,12 +1,13 @@
 #!/usr/bin/env python
 """Paper figures from the posterior package posteriors_all_20261216 (or a later one with the same layout).
 
-    python paper_figures.py [--data <package dir>] [--out <dir>] [--fig 2,4,5,6,7,8,9,10 | all]
+    python paper_figures.py [--data <package dir>] [--out <dir>] [--fig 2,4,5,6,7,8,9 | all | radler_mcmc]
 
     --data   the unpacked package; default: the folder of this script if it holds MANIFEST.json (the copy inside the
              package), otherwise required (the copy in falcon-mbhb-sbi/src)
     --out    output folder (default: the current folder)
-    --fig    figures to draw, numbered as in the paper (default all):
+    --fig    figures to draw, numbered as in the paper (default all; Figs 1 and 3, the pipeline schematics, are drawn by
+             report/pipeline_figures_v2.py):
                2   tokenizer_chirplets.png              chirplet tokens of injection 094 on its spectrogram (needs fuge
                                                         and torch)
                4   pp_plot.png                          P-P plots of the 100 injections: SBI, NIS, NS
@@ -15,12 +16,13 @@
                                                         and median, NS median) + falcon simulations vs number of sources
                7   tokenizer_windowing.png              schematic of the tokenizer's multi-scale windowing (appendix; no
                                                         data)
-               8   radler_posterior_recon_sbi_nis.png   Radler corner with the MCMC reference (appendix)
-               9   overlap_2src_4par_corner_nis.png     2 sources, four parameters per source: SBI, NS, Gibbs
-               10  overlap_3src_4par_corner_nis.png     3 sources, the same
+               8   overlap_2src_4par_corner_nis.png     2 sources, four parameters per source: SBI, NS, Gibbs
+               9   overlap_3src_4par_corner_nis.png     3 sources, the same
+             not in the paper (drawn only when named):
+               radler_mcmc  radler_posterior_recon_sbi_nis.png  Radler corner with the MCMC reference
 
-Style: mystyle.mplstyle (next to this script) with the paper overrides below: LaTeX text, all text
-and maths bold, frame 1.3 pt, ticks 1.0 pt, one colour per method (reference posterior magenta, SBI sky blue, NIS and
+Style: mystyle.mplstyle (next to this script) with the paper overrides below: LaTeX text in regular
+weight, full frame 1.3 pt, ticks 1.0 pt, one colour per method (reference posterior magenta, SBI sky blue, NIS and
 Gibbs orange). Every figure is drawn at the size it has in the paper, so the font sizes are the printed ones.
 Needs numpy, scipy, matplotlib and a LaTeX installation (latex, dvipng); figure 2 also fuge and torch.
 """
@@ -59,7 +61,7 @@ TICK_FS, TICK_FS_CORNER, TICK_FS_PP = 8.0, 7.0, 10.0      # tick numbers: wavefo
 LAB_FS, WF_FS, WF_LEG_FS = 10.0, 9.0, 7.5                 # corner labels/legend; waveform labels; waveform legend
 PP_FS = 11.0                                              # P-P panel names, axis labels, legend
 REF_LW, TRUTH_MS = 1.0, 3.2                               # black truth / zero / expected lines, truth dots
-PREAMBLE = r"\usepackage{amsmath}\boldmath\AtBeginDocument{\bfseries}"      # all text and maths bold
+PREAMBLE = r"\usepackage{amsmath}"                       # regular weight (co-author: too much bold text)
 LABELS = {"log10_Mc": r"$\log_{10}\mathcal{M}_c$", "eta": r"$\eta$", "log10_DL": r"$\log_{10}D_L$",
           "cos_iota": r"$\cos\iota$", "t_c_yrs": r"$\Delta t_c\,[\mathrm{s}]$", "lambda": r"$\lambda$",
           "sin_beta": r"$\sin\beta$", "a1": r"$a_1$", "a2": r"$a_2$"}
@@ -78,6 +80,9 @@ def method_handle(key, label):
     st = STYLE[key]
     return Line2D([], [], **dict(st, color=CORNER_DEEP.get(st["color"], st["color"])), label=label)
 GIBBS = "Gibbs (i-SIR)"
+# tokenizer scales k (Figs 2 and 7): viridis (a blue ramp was tried 12-22 and rejected by the user)
+K_ALL = [32, 64, 128, 256, 512, 1024, 2048]
+KCOL = {k: plt.get_cmap("viridis")(0.05 + 0.85 * i / (len(K_ALL) - 1)) for i, k in enumerate(K_ALL)}
 PCT = r" 90\%"
 
 
@@ -324,9 +329,6 @@ def fig_tokens(pkg, out, inj="inj094", name="tokenizer_chirplets.png"):
     dt, n_tok = 10.0, 192
     H = dt / 3600.0
     tok_kw = dict(n_channels=2, k_min=32, k_max=2048, n_peaks=1, n_dlnf=10, dlnf_max=0.4, f_min=1e-3, f_max=0.3)
-    k_all = [32, 64, 128, 256, 512, 1024, 2048]
-    cmap = plt.get_cmap("viridis")
-    kcol = {k: cmap(0.05 + 0.85 * i / (len(k_all) - 1)) for i, k in enumerate(k_all)}
     w = Package._npz(pkg.root / "injections" / inj / "waveforms.npz")
     s, x = w["signal_total"].astype(np.float32), w["x_obs"].astype(np.float32)
     t_peak = np.abs(s).sum(0).argmax() * H
@@ -361,17 +363,15 @@ def fig_tokens(pkg, out, inj="inj094", name="tokenizer_chirplets.png"):
         if fs <= 0 or fe <= 0:
             continue
         lw = 0.4 + 1.4 * np.clip((np.log(top[i, 0].item()) - lo) / (hi - lo), 0, 1)
-        ax.plot([ts * H, te * H], [fs / dt, fe / dt], color=kcol[k_top[i]], lw=lw, solid_capstyle="butt", zorder=3)
+        ax.plot([ts * H, te * H], [fs / dt, fe / dt], color=KCOL[k_top[i]], lw=lw, solid_capstyle="butt", zorder=3)
     ax.axhline(f_edge, color="0.5", lw=0.6, ls=":")
     ax.axvline(t_peak, color="k", lw=0.7, ls="-.", zorder=1)
     ax.set(yscale="log", ylim=(2e-4, 2.5e-2), xlim=(0.0, t_peak + 0.6))
     ax.set_xlabel("time [h]", fontsize=WF_FS)
     ax.set_ylabel("frequency [Hz]", fontsize=WF_FS)
-    for sp in ("top", "right"):
-        ax.spines[sp].set_visible(False)
     ax.tick_params(which="both", top=False, right=False, direction="out", labelsize=TICK_FS)
     ax.tick_params(which="minor", width=0.6, length=2.0)
-    hk = [Line2D([], [], color=kcol[k], lw=2.0, label=f"$k={k}$") for k in k_all]
+    hk = [Line2D([], [], color=KCOL[k], lw=2.0, label=f"$k={k}$") for k in K_ALL]
     hx = [Line2D([], [], color="crimson", lw=0.9, ls="--", label="inst. frequency"),
           Line2D([], [], color="k", lw=0.8, ls="-.", label="merger")]
     ax.legend(handles=hk + hx, ncol=3, fontsize=6.0, loc="lower right", frameon=True, framealpha=0.9,
@@ -385,13 +385,11 @@ def fig_tokens(pkg, out, inj="inj094", name="tokenizer_chirplets.png"):
 # ------------------------------------------------------------------------------------- figure 7: tokenizer windowing
 def fig_windowing(pkg, out, name="tokenizer_windowing.png"):
     """Schematic of the multi-scale windowing of the chirp tokenizer (appendix): half-overlapping Hann windows, token =
-    central half of a window, token boundaries nesting across k (k = 32 ... 256 drawn). No data; drawn with the
-    matplotlib defaults and its own settings below (as report/tokenizer_figure.py, which made the paper version)."""
+    central half of a window, token boundaries nesting across k (k = 32 ... 256 drawn). No data. Drawn at 14 in and
+    printed at the text width (~7 in), hence the font sizes x FS; regular weight, full frame, k colours as in Fig. 2 (viridis)."""
     from matplotlib.patches import Rectangle
     DT = 10.0                                      # s per sample
-    K_ALL = [32, 64, 128, 256, 512, 1024, 2048]
-    cmap = plt.get_cmap("viridis")
-    KCOL = {k: cmap(0.05 + 0.85 * i / (len(K_ALL) - 1)) for i, k in enumerate(K_ALL)}
+    FS = 1.35                                      # font scale (figure printed at about half size)
     WIN_C, WIN_EC = "#e1eef7", "#3a77a0"
     HOP_C, NEST_C = "#c96a1b", "crimson"
 
@@ -399,9 +397,10 @@ def fig_windowing(pkg, out, name="tokenizer_windowing.png"):
         return 0.5 * (1 - np.cos(2 * np.pi * n01))
 
     rc = {"font.family": "serif", "mathtext.fontset": "cm", "font.size": 9, "axes.titlesize": 10.5,
-          "axes.titleweight": "bold", "axes.spines.top": False, "axes.spines.right": False}
+          "axes.titleweight": "normal", "axes.edgecolor": AX_COLOR, "axes.linewidth": 2.0, "xtick.color": AX_COLOR,
+          "xtick.labelcolor": "k", "xtick.major.width": 1.6, "xtick.major.size": 6.0}
     with plt.style.context("default"), plt.rc_context(rc):
-        fig = plt.figure(figsize=(14, 8.4))
+        fig = plt.figure(figsize=(14, 8.9))
         ax = fig.add_subplot(111)
         KS = [32, 64, 128, 256]
         XMAX = 3300.0
@@ -427,8 +426,7 @@ def fig_windowing(pkg, out, name="tokenizer_windowing.png"):
                 ax.add_patch(Rectangle((ts, yl), te - ts, LANE_H, fc=KCOL[k], ec="w", lw=0.6, zorder=3 if w else 3.6))
                 if w == 0 and k >= 64:
                     ax.text((ts + te) / 2, yl + LANE_H / 2, f"token 1: [{ts:.0f}, {te:.0f}] s" if k >= 128 else
-                            f"[{ts:.0f}, {te:.0f}] s", color="w", fontsize=7.5, ha="center", va="center",
-                            fontweight="bold", zorder=4)
+                            f"[{ts:.0f}, {te:.0f}] s", color="w", fontsize=7.5 * FS, ha="center", va="center", zorder=4)
             # the first window of this scale: data segment, Hann taper, tapered segment, token span
             a, b = sec(k // 4), sec(k // 4 + k)
             ts, te = sec(k // 2), sec(k)
@@ -436,58 +434,54 @@ def fig_windowing(pkg, out, name="tokenizer_windowing.png"):
             x = a + (b - a) * u
             ax.add_patch(Rectangle((ts, y0 + LANE_HI + LANE_H), te - ts, yc + A + 0.12 - (y0 + LANE_HI + LANE_H),
                                    fc=KCOL[k], alpha=0.13, lw=0, zorder=1))
-            ax.plot(x, yc + A * chirp, color="0.72", lw=0.6, zorder=4)
+            ax.plot(x, yc + A * chirp, color="0.6", lw=0.7, zorder=4)
             ax.plot(x, yc + A * hann(u), color=KCOL[k], lw=0.9, ls="--", zorder=4)
             ax.plot(x, yc - A * hann(u), color=KCOL[k], lw=0.9, ls="--", zorder=4)
             ax.plot(x, yc + A * chirp * hann(u), color=KCOL[k], lw=1.2, zorder=5)
-            ya = yc + A + 0.32
-            ax.annotate("", (a, ya), (b, ya), arrowprops=dict(arrowstyle="<->", color="0.25", lw=0.9, shrinkA=0, shrinkB=0))
-            ax.text((a + b) / 2, ya + 0.08, f"FFT window ({k * DT:.0f} s)", ha="center", va="bottom", fontsize=7.5, color="0.2",
-                    zorder=6, bbox=dict(fc="w", ec="none", pad=0.4, alpha=0.9))
+            ya = yc + A + 0.48                         # above the "token span" label
+            if k == 32:                                # FFT window only here; the other rows give the window length on the left
+                ax.annotate("", (a, ya), (b, ya), arrowprops=dict(arrowstyle="<->", color="0.1", lw=0.9, shrinkA=0,
+                                                                  shrinkB=0))
+                ax.text((a + b) / 2, ya + 0.08, f"FFT window ({k * DT:.0f} s)", ha="center", va="bottom",
+                        fontsize=7.5 * FS, color="k", zorder=6, bbox=dict(fc="w", ec="none", pad=0.4, alpha=0.9))
             ax.text((ts + te) / 2, yc + A + 0.06, "token" if k == 32 else "token span", ha="center", va="bottom",
-                    fontsize=7, color=KCOL[k], fontweight="bold", zorder=6)
-            ax.text(-25, y0 + 1.25, f"k = {k}", ha="right", va="center", fontsize=10, fontweight="bold", color=KCOL[k])
-            ax.text(-25, y0 + 0.75, f"window {k * DT:.0f} s\nhop {k // 2 * DT:.0f} s", ha="right", va="top", fontsize=7.5,
-                    color="0.3")
-        # --- k = 32: in-window coordinate t, overlap, offset
+                    fontsize=7 * FS, color=KCOL[k], zorder=6)
+            ax.text(-25, y0 + 1.25, f"k = {k}", ha="right", va="center", fontsize=10 * FS, color=KCOL[k])
+            ax.text(-25, y0 + 0.75, f"window {k * DT:.0f} s\nhop {k // 2 * DT:.0f} s", ha="right", va="top",
+                    fontsize=7.5 * FS, color="k")
+        # --- k = 32: overlap, offset
         y0 = ROW * (len(KS) - 1)
-        a0 = sec(32 // 4)
-        for q, lab in [(0, "$-1$"), (0.25, r"$-\frac{1}{2}$"), (0.5, "$0$"), (0.75, r"$+\frac{1}{2}$"), (1, "$+1$")]:
-            xv = a0 + q * 320
-            ax.plot([xv, xv], [y0 + LANE_HI + LANE_H, y0 + 2.0], color="0.35", lw=0.6, ls=":", zorder=4)
-            ax.text(xv, y0 + 1.62, lab, ha="center", va="center", fontsize=7.5, color="0.15", zorder=6,
-                    bbox=dict(fc="w", ec="none", pad=0.3))
-        ax.text(a0 - 22, y0 + 1.62, "$t=$", ha="right", va="center", fontsize=7.5, color="0.15")
         ax.add_patch(Rectangle((240, y0 - 0.08), 160, LANE_HI + LANE_H + 0.16, fc="none", ec=HOP_C, lw=1.8, zorder=7))
         ax.annotate("windows 1 and 2 overlap by half", (400, y0 + LANE_HI + LANE_H + 0.08), xytext=(560, y0 + 1.75),
-                    fontsize=7.5, color=HOP_C, va="center", zorder=6, bbox=dict(fc="w", ec="none", pad=0.4, alpha=0.9),
-                    arrowprops=dict(arrowstyle="->", color=HOP_C, lw=0.8))
+                    fontsize=7.5 * FS, color=HOP_C, va="center", zorder=6,
+                    bbox=dict(fc="w", ec="none", pad=0.4, alpha=0.9), arrowprops=dict(arrowstyle="->", color=HOP_C, lw=0.8))
         ax.add_patch(Rectangle((0, y0), 80, LANE_HI + LANE_H, fc="none", ec="0.55", hatch="////", lw=0))
-        ax.text(40, y0 - 0.1, "offset\nk/4", ha="center", va="top", fontsize=7, color="0.35")
-        # key for the window drawing (top right, empty part of the k = 32 block)
-        ax.legend(handles=[Line2D([], [], color="0.72", lw=0.8, label="data in the window (illustrative chirp)"),
+        ax.text(40, y0 - 0.1, "offset\nk/4", ha="center", va="top", fontsize=7 * FS, color="k")
+        # key for the window drawing (top right, above the k = 32 lanes)
+        ax.legend(handles=[Line2D([], [], color="0.6", lw=0.9, label="data in the window (illustrative chirp)"),
                            Line2D([], [], color="0.3", lw=0.9, ls="--", label="Hann taper"),
                            Line2D([], [], color="0.3", lw=1.2, label="tapered data (time domain; input to de-chirp + FFT)"),
-                           matplotlib.patches.Patch(fc="0.5", alpha=0.25, label="token span: central half, $|t|\\leq 1/2$")],
-                  loc="upper right", bbox_to_anchor=(1.0, 1.0), fontsize=8, frameon=True, framealpha=1.0, edgecolor="none",
-                  handlelength=2.4)
+                           matplotlib.patches.Patch(fc="0.5", alpha=0.25, label="token span: central half")],
+                  loc="upper right", bbox_to_anchor=(1.0, 1.0), fontsize=8 * FS, frameon=True, framealpha=1.0,
+                  edgecolor="none", handlelength=2.4)
         # hop arrow on k = 64
         y64 = ROW * (len(KS) - 2)
         ax.annotate("", (sec(64 // 4), y64 + 1.5), (sec(64 // 4 + 32), y64 + 1.5),
                     arrowprops=dict(arrowstyle="<->", color=HOP_C, lw=1.3))
-        ax.text(sec(64 // 4) - 12, y64 + 1.5, "hop = k/2", ha="right", va="center", fontsize=7.5, color=HOP_C, zorder=6)
+        ax.text(sec(64 // 4 + 16), y64 + 1.58, "hop = k/2", ha="center", va="bottom", fontsize=7.5 * FS, color=HOP_C,
+                zorder=6, bbox=dict(fc="w", ec="none", pad=0.2, alpha=0.9))
         # nesting lines: first token of scale k is [k/2, k]·Δt
         for xv in (320, 640, 1280, 2560):
             ax.plot([xv, xv], [-0.2, n_tot - 0.9], color=NEST_C, lw=0.9, ls="--", zorder=1.5, alpha=0.8)
         ax.text(XMAX * 0.5, -0.75, r"$\vdots$   k = 512, 1024, 2048 follow the same rule (7 scales, k = 32 … 2048)",
-                ha="center", va="top", fontsize=9, color="0.25")
-        ax.set(xlim=(0, XMAX), ylim=(-1.4, n_tot - 0.6), yticks=[])
-        ax.set_xticks([0, 80, 160, 320, 640, 960, 1280, 1600, 1920, 2240, 2560, 2880, 3200])
-        ax.tick_params(axis="x", labelsize=8)
-        ax.spines["left"].set_visible(False)
-        ax.set_xlabel("time from segment start [s]   (Δt = 10 s per sample)")
-        ax.set_title("Chirp tokenizer: multi-scale windowing and token spans", loc="center", fontsize=13, pad=14)
-
+                ha="center", va="top", fontsize=9 * FS, color="k")
+        ax.set(xlim=(0, XMAX), ylim=(-1.4, n_tot + 0.1), yticks=[])
+        ax.set_xticks([0, 80, 160, 320, 640, 960, 1280, 1600, 1920, 2240, 2560, 2880, 3200],
+                      ["0", "", "160", "320", "640", "960", "1280", "1600", "1920", "2240", "2560", "2880", "3200"])
+        ax.tick_params(axis="x", labelsize=8 * FS)     # 80 = offset, labelled in the plot
+        ax.set_xlabel("time from segment start [s]   (Δt = 10 s per sample)", fontsize=9 * FS)
+        ax.set_title("Dyadic chirp tokenizer: multi-scale windowing and token spans", loc="center", fontsize=13 * FS,
+                     pad=26)
         fig.savefig(out / name, dpi=200, bbox_inches="tight")
         plt.close(fig)
     return out / name
@@ -544,7 +538,7 @@ def fig_pp(pkg, out, name="pp_plot.png"):
     return out / name
 
 
-# ----------------------------------------------------------------------------------------- figures 5 and 8: Radler
+# ----------------------------------------------------------------------- figure 5 (and radler_mcmc): Radler
 RADLER_ORDER = [2, 3, 0, 1, 4, 5, 6, 7, 8]                 # D_L, cos i, Mc, eta, t_c, lambda, sin b, a1, a2
 
 
@@ -686,7 +680,7 @@ def wave_panels(fig, wf, med, bands, t_h, windows, tcs, x0, x1, y_top, ph, fs, t
     return leg.get_window_extent().transformed(fig.transFigure.inverted()).y0
 
 
-# ------------------------------------------------------------------------------ figures 6, 9, 10: overlapping sources
+# -------------------------------------------------------------------------------- figures 6, 8, 9: overlapping sources
 XLAB_ABS = r"$t - 24\,960\,000\,\mathrm{s}\ [\mathrm{min}]$"
 ZOOM = (40 / 60, 15 / 60)                                  # waveform window: first t_c - 40 min to last t_c + 15 min [h]
 
@@ -798,8 +792,8 @@ def cost_panel(fig, rect, pkg, multis):
     """Figure 6 (c): cost against the number of sources, in forward-model (waveform) evaluations: SBI training
     simulations (sky blue), SBI + NIS (one source: + 2 M refinement simulations + NIS likelihood calls) or SBI + Gibbs
     (N sources: + block-flow simulations + Gibbs likelihood calls) (orange), and the likelihood calls of one NS run
-    (magenta, mean over its seeds). One source: Radler (star) and the 100 injections (box and jittered points);
-    2 and 3 sources: the overlapping runs; dashed lines join the one-source medians to them."""
+    (magenta, mean over its seeds). One source: Radler (star) and the 100 injections (jittered points; no box plot, co-author request);
+    2 and 3 sources: the overlapping runs; dashed lines join the Radler point (star) to them."""
     rows = pkg.costs()
     rad = np.array([r["event"] == "radler" for r in rows])
     f = lambda k: np.array([float(r[k]) for r in rows])
@@ -817,12 +811,9 @@ def cost_panel(fig, rect, pkg, multis):
     ax = fig.add_axes(rect)
     rng = np.random.default_rng(1)
     for col, one, rad_, multi, _, _ in series:
-        ax.boxplot(one, positions=[1], widths=0.24, showfliers=False, patch_artist=True,
-                   boxprops=dict(facecolor="none", edgecolor="0.3", lw=0.7), medianprops=dict(color="0.3", lw=0.7),
-                   whiskerprops=dict(color="0.3", lw=0.7), capprops=dict(color="0.3", lw=0.7))
         ax.scatter(1 + rng.uniform(-0.09, 0.09, len(one)), one, s=4, marker="o", color=col, alpha=0.8, lw=0, zorder=3)
         ax.scatter([1], [rad_], marker="*", s=40, color="k", lw=0, zorder=5)
-        ax.plot([1, 2, 3], [np.median(np.append(one, rad_))] + multi, color=col, ls="--", lw=0.8, zorder=2)
+        ax.plot([1, 2, 3], [rad_] + multi, color=col, ls="--", lw=0.8, zorder=2)     # from Radler (co-author)
         ax.scatter([2, 3], multi, s=24, marker="o", facecolor=col, edgecolor="k", lw=0.5, zorder=4)
     ax.set_yscale("log")
     ax.set_ylim(6e4, 2e9)
@@ -863,32 +854,35 @@ FIGS = {2: ("tokenizer_chirplets.png", lambda p, o: fig_tokens(p, o)),
             lambda p, o: fig_radler(p, o, "ns", "radler_posterior_recon_sbi_nis_ns.png", "SBI + NIS")),
         6: ("overlap_overview.png", lambda p, o: fig_overview(p, o)),
         7: ("tokenizer_windowing.png", lambda p, o: fig_windowing(p, o)),
-        8: ("radler_posterior_recon_sbi_nis.png",
-            lambda p, o: fig_radler(p, o, "mcmc", "radler_posterior_recon_sbi_nis.png", "SBI + NIS")),
-        9: ("overlap_2src_4par_corner_nis.png", lambda p, o: fig_multi_corner(p, o, 2, "overlap_2src_4par_corner_nis.png")),
-        10: ("overlap_3src_4par_corner_nis.png",
-             lambda p, o: fig_multi_corner(p, o, 3, "overlap_3src_4par_corner_nis.png"))}
+        8: ("overlap_2src_4par_corner_nis.png", lambda p, o: fig_multi_corner(p, o, 2, "overlap_2src_4par_corner_nis.png")),
+        9: ("overlap_3src_4par_corner_nis.png",
+            lambda p, o: fig_multi_corner(p, o, 3, "overlap_3src_4par_corner_nis.png"))}
+# figures not in the paper: drawn only when named in --fig
+EXTRA = {"radler_mcmc": ("radler_posterior_recon_sbi_nis.png",
+                         lambda p, o: fig_radler(p, o, "mcmc", "radler_posterior_recon_sbi_nis.png", "SBI + NIS"))}
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", default=None, help="unpacked posterior package")
     ap.add_argument("--out", default=".", help="output folder")
-    ap.add_argument("--fig", default="all", help="comma-separated figure numbers (2,4,5,6,7,8,9,10) or all")
+    ap.add_argument("--fig", default="all", help="comma-separated paper figure numbers (2,4,5,6,7,8,9), all, or "
+                                                 "radler_mcmc")
     a = ap.parse_args(argv)
     data = a.data or (HERE if (HERE / "MANIFEST.json").is_file() else None)
     if data is None:
         ap.error("--data <package dir> is required")
-    figs = sorted(FIGS) if a.fig == "all" else [int(f) for f in a.fig.split(",")]
-    bad = [f for f in figs if f not in FIGS]
+    table = {**{str(k): v for k, v in FIGS.items()}, **EXTRA}
+    figs = [str(k) for k in sorted(FIGS)] if a.fig == "all" else [f.strip() for f in a.fig.split(",")]
+    bad = [f for f in figs if f not in table]
     if bad:
-        ap.error(f"unknown figure(s) {bad}; choose from {sorted(FIGS)}")
+        ap.error(f"unknown figure(s) {bad}; choose from {sorted(FIGS)} or {sorted(EXTRA)}")
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     set_style()
     pkg = Package(data)
     for f in figs:
-        print(f"figure {f}: wrote", FIGS[f][1](pkg, out))
+        print(f"figure {f}: wrote", table[f][1](pkg, out))
 
 
 if __name__ == "__main__":

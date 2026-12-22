@@ -29,22 +29,20 @@ tests/                                                 CPU tests, run before eve
 |---|---|---|
 | `falcon-sbi` (PyPI; [cweniger/falcon](https://github.com/cweniger/falcon)) | training loop, flows, priors, latent constraint, `falcon.cli launch` | 0.6.0a2 |
 | `cweniger/fuge` | `fuge.spectral` tokenizer, `fuge.nn` transformer embedding | f0d1013 |
-| `james-alvey-42/blackjax-mbhb` | `mbhb_ns` (PhenomD + LISA response + noise, LDC reader), `mbhb_sbi` (whitening) | a0c42fe |
+| `lisa-falcon/mbhb-ns` | `mbhb_ns` (PhenomD + LISA response + noise), `mbhb_sbi` (analysis band and whitening) | 3d29fac |
 | `Mauropieroni/GW_response` | `gw_response`, the TDI response of mbhb_ns | 9f179a9 |
-
-blackjax-mbhb is a private repository: installing it needs read access to it and an SSH key registered with GitHub.
 
 ### 2. The Python environment
 
 Python 3.11, CUDA 12 (tested with NVIDIA driver 570). `requirements.txt` pins the tested versions of every
-library, including falcon-sbi, fuge and GW_response (pinned to their commits) and all dependencies of
-blackjax-mbhb. Run these commands in this order, each once, in a new environment:
+library, including falcon-sbi, fuge and GW_response (pinned to their commits) and the dependencies of
+mbhb-ns. Run these commands in this order, each once, in a new environment:
 
 ```bash
 conda create -n falcon-mbhb-sbi python=3.11 -y && conda activate falcon-mbhb-sbi
 cd ~/falcon-mbhb-sbi
 pip install -r requirements.txt                                                   # ~2 min
-pip install --no-deps "mbhb-ns @ git+ssh://git@github.com/james-alvey-42/blackjax-mbhb.git@a0c42fe540b033a443e0d66fedafcde9fc28bddb"
+pip install --no-deps "mbhb-ns @ git+https://github.com/lisa-falcon/mbhb-ns@3d29fac5add1ae6dc920fdd4140b90ed38e275c8"
 pip install "jax[cuda12]==0.10.2" nvidia-cudnn-cu12==9.8.0.87                     # last; its cuDNN "ERROR" is expected
 python scripts/preflight.py      # on a GPU machine; must end with "torch + JAX GPU computation: OK"
 ```
@@ -59,7 +57,7 @@ srun --partition=gpu_h100 --ntasks=1 --gpus=1 --cpus-per-task=4 --time=00:10:00 
 
 ```bash
 cd ~/falcon-mbhb-sbi
-python -m pytest tests -q                                   # CPU, ~2 min; expected: 41 passed, 2 skipped (no lisabeta, no LDC file)
+python -m pytest tests -q                                   # CPU, ~2 min; expected: 44 passed, 2 skipped (no lisabeta, no LDC file)
 FALCON_PREFLIGHT_ONLY=1 bash submit_radler.sbatch           # local GPU: the same GPU check through the pipeline script
 ```
 

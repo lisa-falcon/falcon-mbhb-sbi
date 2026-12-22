@@ -1,17 +1,17 @@
 # Tested versions (Python 3.11, CUDA 12): falcon-sbi, fuge, GW_response and every library, including all
-# dependencies of blackjax-mbhb. Install exactly as in README.md "Installation", three commands in this order:
+# dependencies of mbhb-ns. Install exactly as in README.md "Installation", three commands in this order:
 #
 #   pip install -r requirements.txt
-#   pip install --no-deps "mbhb-ns @ git+ssh://git@github.com/james-alvey-42/blackjax-mbhb.git@a0c42fe540b033a443e0d66fedafcde9fc28bddb"
+#   pip install --no-deps "mbhb-ns @ git+https://github.com/lisa-falcon/mbhb-ns@3d29fac5add1ae6dc920fdd4140b90ed38e275c8"
 #   pip install "jax[cuda12]==0.10.2" nvidia-cudnn-cu12==9.8.0.87
 #
 # Pins that matter:
-#   rippleGW 0.2.1   blackjax-mbhb imports ripplegw.waveforms.IMRPhenomD; rippleGW >= 0.3 moved it into
+#   rippleGW 0.2.1   mbhb-ns imports ripplegw.waveforms.IMRPhenomD; rippleGW >= 0.3 moved it into
 #                    ripplegw.waveforms.cbc and the import fails.
 #   torch 2.5.1      CUDA 12 build. An unpinned torch resolves to a CUDA 13 build that needs NVIDIA driver >= 580.
 #   jax 0.10.2       here without its CUDA plugin. torch 2.5.1 declares cuDNN == 9.1 and the JAX CUDA plugin
-#                    declares cuDNN >= 9.8, so pip cannot resolve both in one command. blackjax-mbhb declares
-#                    jax[cuda12] too, hence --no-deps for it (its dependencies are all here).
+#                    declares cuDNN >= 9.8, so pip cannot resolve both in one command. mbhb-ns declares
+#                    jax[cuda12] too, hence --no-deps for it (the dependencies of its modules are all here).
 #                    The third command adds the plugin and cuDNN 9.8 (torch runs with it); pip then warns that
 #                    torch wants 9.1, which is expected. A later `pip install` that resolves torch would "repair"
 #                    that by upgrading torch to the CUDA 13 build: after any later pip install, run

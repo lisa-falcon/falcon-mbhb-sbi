@@ -18,8 +18,9 @@ falcon's latent constraint imposes (priors.OrderedTc: draws out of order are dro
 node's variables depend on another node's. ``blocks_to_joint`` / ``joint_to_blocks`` convert between the per-node
 blocks and the joint (rows, 11 N) z; ``tc_ordered`` marks the ordered rows.
 
-The bridge to mbhb_ns (the physics package of blackjax-mbhb), ``z_to_theta11`` / ``theta11_to_z``, is the only place
+The bridge to mbhb_ns (the physics package of mbhb-ns), ``z_to_theta11`` / ``theta11_to_z``, is the only place
 where its conventions appear: (psi, iota) -> (-psi, pi - iota), phi_c shifted by PHASE_ANCHOR, t_c anchored at TC_ABS.
+``ldc_params_to_z`` reads the truth of an LDC source from its file header.
 """
 from __future__ import annotations
 
@@ -216,7 +217,7 @@ def import_mbhb_ns():
         raise RuntimeError("mbhb_ns was imported before rippleGW; import it through coordinates.import_mbhb_ns()")
     import mbhb_ns
     import jax
-    jax.config.update("jax_compilation_cache_dir", None)   # mbhb_ns points it at its author's cache on import
+    jax.config.update("jax_compilation_cache_dir", None)   # mbhb_ns sets a persistent compilation cache on import
     return mbhb_ns
 
 
@@ -264,17 +265,52 @@ def theta11_to_z(theta11) -> np.ndarray:
     return z
 
 
+def iota_psi_from_L(params: dict) -> tuple[float, float]:
+    """Inclination and polarisation of an LDC source from its initial orbital angular momentum direction
+    (InitialPolarAngleL, InitialAzimuthalAngleL) and sky position: LDC manual eqs. 16-17."""
+    lam = params["EclipticLongitude"]
+    beta = params["EclipticLatitude"]
+    th_l = params["InitialPolarAngleL"]
+    ph_l = params["InitialAzimuthalAngleL"]
+    iota = np.arccos(-np.cos(th_l) * np.sin(beta) - np.cos(beta) * np.sin(th_l) * np.cos(lam - ph_l))
+    psi = np.arctan2(-np.sin(beta) * np.sin(th_l) * np.cos(lam - ph_l) + np.cos(th_l) * np.cos(beta),
+                     np.sin(th_l) * np.sin(lam - ph_l))
+    return float(iota), float(psi)
+
+
+def ldc_params_to_injection(params: dict) -> dict:
+    """LDC header -> mbhb_ns parameters {PARAM_NAMES_11 name: value}. The masses in LDC files are detector-frame
+    (redshifted) masses; the distance is in Gpc (mbhb_ns: Mpc); the spins are projected on the orbital axis."""
+    m1, m2 = float(params["Mass1"]), float(params["Mass2"])
+    mtot = m1 + m2
+    eta = m1 * m2 / mtot ** 2
+    mchirp = mtot * eta ** 0.6
+    chi1 = float(params["Spin1"]) * np.cos(float(params["PolarAngleOfSpin1"]))
+    chi2 = float(params["Spin2"]) * np.cos(float(params["PolarAngleOfSpin2"]))
+    iota, psi = iota_psi_from_L(params)
+    return {
+        "log10_Mc": float(np.log10(mchirp)),
+        "eta": float(eta),
+        "log10_dL": float(np.log10(float(params["Distance"]) * 1e3)),
+        "cos_iota": float(np.cos(iota)),
+        "phic": float(params["PhaseAtCoalescence"]),
+        "tc": float(params["CoalescenceTime"]),
+        "lambda": float(params["EclipticLongitude"]),
+        "beta": float(params["EclipticLatitude"]),
+        "chi1": float(chi1),
+        "chi2": float(chi2),
+        "psi": float(psi),
+    }
+
+
 def ldc_params_to_z(params: dict) -> np.ndarray:
     """The 11-column SSB truth of an LDC MBHB source from its HDF5 header (H5LISA/GWSources/<source>).
 
     Masses, distance, spins and the sky position are read directly; cos(iota) and psi follow from the initial
-    orbital angular momentum direction (LDC manual eqs. 16-17, mbhb_ns.ldc.iota_psi_from_L). In falcon's convention
+    orbital angular momentum direction (LDC manual eqs. 16-17, iota_psi_from_L). In falcon's convention
     phi0 is the LDC PhaseAtCoalescence itself, psi is reduced to [0, pi) and t_c is counted from TC_ABS (the Radler
     merger, so 0 there). See docs/src/coordinates.md (LDC truths).
     """
-    import_mbhb_ns()
-    from mbhb_ns.ldc import ldc_params_to_injection
-
     inj = ldc_params_to_injection(params)
     col = _mbhb_columns()
     theta = np.array([[inj[name] for name in sorted(col, key=col.get)]])

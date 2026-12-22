@@ -73,3 +73,22 @@ def test_absolute_blocks_roundtrip():
         assert np.array_equal(C.tc_ordered(z), (np.diff(tc, axis=1) >= 0).all(1))
     with pytest.raises(ValueError):
         C.blocks_to_joint([z[:, :10]])
+
+
+def test_ldc_header_conversion():
+    """LDC header -> mbhb_ns parameters: chirp mass, eta, distance in Mpc, cos(iota) = -L.k (LDC manual eqs. 16-17)."""
+    rng = np.random.default_rng(5)
+    for _ in range(20):
+        lam, beta = rng.uniform(0, 2 * np.pi), rng.uniform(-np.pi / 2, np.pi / 2)
+        th, ph = rng.uniform(0, np.pi), rng.uniform(0, 2 * np.pi)
+        p = dict(Mass1=2e6, Mass2=1e6, Spin1=.5, Spin2=.3, PolarAngleOfSpin1=0.0, PolarAngleOfSpin2=np.pi,
+                 Distance=10.0, PhaseAtCoalescence=1.0, CoalescenceTime=C.TC_ABS, EclipticLongitude=lam,
+                 EclipticLatitude=beta, InitialPolarAngleL=th, InitialAzimuthalAngleL=ph)
+        inj = C.ldc_params_to_injection(p)
+        L = np.array([np.sin(th) * np.cos(ph), np.sin(th) * np.sin(ph), np.cos(th)])
+        k = np.array([np.cos(beta) * np.cos(lam), np.cos(beta) * np.sin(lam), np.sin(beta)])
+        assert np.isclose(inj["cos_iota"], -L @ k)
+        assert np.isclose(inj["eta"], 2 / 9) and np.isclose(10 ** inj["log10_Mc"], 3e6 * (2 / 9) ** .6)
+        assert np.isclose(inj["log10_dL"], 4.0) and inj["chi1"] == .5 and np.isclose(inj["chi2"], -.3)
+        z = C.ldc_params_to_z(p)
+        assert z[5] == 0.0 and np.isclose(z[4], 1.0) and 0 <= z[8] < np.pi

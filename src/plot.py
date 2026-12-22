@@ -220,9 +220,8 @@ def time_axis():
     """Timestamps [s] of the fixed observation window (8640 samples, 10 s)."""
     import simulator
     sbdata, _ = simulator.import_stack()
-    from mbhb_sbi.tokens import _window_t_start
     grid = sbdata.make_grid()
-    return float(_window_t_start(grid)) + np.arange(grid.n_td) * grid.dt
+    return simulator.window_t_start(grid) + np.arange(grid.n_td) * grid.dt
 
 
 XLAB_ABS = r"$t - 24\,960\,000\,\mathrm{s}\ [\mathrm{h}]$"

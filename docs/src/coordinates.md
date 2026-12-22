@@ -5,7 +5,7 @@ The parameter conventions of the whole project. It defines:
 - falcon's 11-column source vector `z` and its 9 free columns;
 - the conversion of the time and sky columns between the LISA frame (L-frame) and the Solar System Barycentre (SSB);
 - the layout of N sources (per-node blocks and the joint `(rows, 11 N)` array);
-- the bridge to `mbhb_ns`, the physics package of blackjax-mbhb (`z <-> theta11`, LDC header -> `z`, import order).
+- the bridge to `mbhb_ns`, the physics package of mbhb-ns (`z <-> theta11`, LDC header -> `z`, import order).
 
 Every other module of `src/` uses it. It imports only NumPy at module level (mbhb_ns, rippleGW and JAX lazily).
 
@@ -63,9 +63,9 @@ test as falcon's constraint `priors.OrderedTc`. The order is tested in the frame
 in `mbhb_ns.params.PARAM_NAMES_11`. The differences are: cos_iota -> -cos_iota, psi -> -psi, phi_c = phi0 +
 `PHASE_ANCHOR` (mod 2 pi), t_c in absolute seconds, and the latitude beta (not sin beta).
 
-**LDC truths.** `ldc_params_to_z` reads an LDC header through `mbhb_ns.ldc.ldc_params_to_injection` (masses ->
+**LDC truths.** `ldc_params_to_z` reads an LDC header through `ldc_params_to_injection` (masses ->
 Mc, eta; distance Gpc -> Mpc; spins `Spin * cos(PolarAngleOfSpin)`; iota and psi from the initial orbital angular
-momentum, LDC manual eqs. 16-17) and converts with `theta11_to_z`. It then sets phi0 = `PhaseAtCoalescence`
+momentum, LDC manual eqs. 16-17: `iota_psi_from_L`) and converts with `theta11_to_z`. It then sets phi0 = `PhaseAtCoalescence`
 (mod 2 pi) and reduces psi to [0, pi). t_c is `(CoalescenceTime - TC_ABS)` in years, so 0 for Radler.
 
 **Import order.** rippleGW must be imported before mbhb_ns: `import mbhb_ns` switches JAX to 64 bit, and rippleGW
@@ -86,6 +86,7 @@ IMRPhenomXHM module.
 - `import_mbhb_ns()`: the only way to import mbhb_ns.
 - `z_to_theta11(z)`, `theta11_to_z(theta)`: z (SSB) <-> mbhb_ns parameters.
 - `ldc_params_to_z(params)`: the `(11,)` SSB truth of an LDC source from its header; used by [`data.py`](data.md).
+- `ldc_params_to_injection(params)`, `iota_psi_from_L(params)`: the LDC header in mbhb_ns parameters; its iota, psi.
 
 ## Pitfalls
 

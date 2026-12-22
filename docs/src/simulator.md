@@ -2,7 +2,7 @@
 
 The physics of the project: whitened LISA A/E time series of massive black hole binaries in a fixed one-day window
 around the Radler merger. Waveform and response come from `mbhb_ns` (IMRPhenomD via rippleGW and the LISA TDI
-response, from blackjax-mbhb); the analysis grid and whitening of the real data come from `mbhb_sbi`. This module
+response, from mbhb-ns); the analysis band and its whitening come from `mbhb_sbi.data.make_grid`. This module
 evaluates them in batched, jitted JAX and provides:
 
 - `ObservationPipeline`: the signal, noise and whitening chain;
@@ -69,7 +69,12 @@ observation, the eigenvalues, the per-component noise std, the basis and the sim
 ## Main classes and functions
 
 - `import_stack()`: imports mbhb_ns in the right order (see [`coordinates.py`](coordinates.md)) and returns
-  `(mbhb_sbi.data, mbhb_sbi.tokens.to_whitened_td)`.
+  `(mbhb_sbi.data, to_whitened_td)`.
+- `window_t_start(grid)`: the time of the first sample of the fixed window (the start of mbhb_ns's standard one-day
+  merger window, also that of the Radler window).
+- `process_window(window, grid)`: a TD window `{A, E, t_s, dt}` -> the whitened band vector `(4 M,)` (Tukey taper,
+  `dt * rfft`, analysis band, phase origin at absolute time 0, whitening).
+- `to_whitened_td(x, grid)`: whitened band vector(s) -> whitened TD `(..., 2, 8640)`, unit noise variance per sample.
 - `ObservationPipeline(signal_padding=1)`: `clean(theta)`, `noise(key, theta)`, `exponent_scale`; also
   `clean_td`, `noise_td` (unwhitened A/E), `process_td` (the window chain) and `reference_clean` (a NumPy check).
 - `pipeline(signal_padding=1)`: the process-wide cached `ObservationPipeline` (jit compilation is slow).
@@ -78,7 +83,8 @@ observation, the eigenvalues, the per-component noise std, the basis and the sim
   `simulate_batch(batch_size, *zs)`; column 5 of every block is that source's t_c, and `tc_range` is the nodes'
   t_c prior range (read by `run.py` for the prior box).
 - `AddNoise(seed=0)`: `simulate_batch(batch_size, s, z)`; `seed=None` draws a seed from the OS.
-- `whiten_ldc_window(window)`: LDC window (`mbhb_ns.ldc.load_merger_window`) -> `(2, 8640)` float32.
+- `whiten_ldc_window(window)`: LDC window (`data.load_merger_window`) -> `(2, 8640)` float32
+  (`process_window` + `to_whitened_td`).
 - `simulate_dataset(theta, frame, x_obs, *, seed, n_components, n_basis, batch, signal_padding=1)`.
 - `FRAME_TARGETS`, `target_frame(target)`: the clean-signal `_target_` of each frame.
 

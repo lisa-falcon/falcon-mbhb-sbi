@@ -10,7 +10,7 @@ overwritten: the step says so and is skipped (delete the files to rebuild them).
 
 --radler
     The LDC1-1 ("Radler") observation: a one-day window of the noisy TDI data centred on the merger
-    (mbhb_ns.ldc.load_merger_window), whitened by the same chain as every simulation (simulator.whiten_ldc_window),
+    (load_merger_window), whitened by the same chain as every simulation (simulator.whiten_ldc_window),
     and the source's 11-column SSB truth read from the file header (coordinates.ldc_params_to_z). Needs
     LDC1-1_MBHB_v2_FD.hdf5 in data/radler/ or data/:
         wget https://lisa-ldc.in2p3.fr/media/uploads/LDC1-1_MBHB_v2_FD.hdf5 -P data/
@@ -108,6 +108,36 @@ def find_ldc_file(name: str = LDC_FILE) -> Path | None:
     return None
 
 
+LDC_SOURCE_GROUP = "H5LISA/GWSources/MBHB-0"     # the source header (scalar datasets: Mass1, Distance, ...)
+LDC_TDI_DATASET = "H5LISA/PreProcess/TDIdata"     # (N, 4): t, X, Y, Z
+
+
+def load_merger_window(path, duration: float = 86400.0) -> dict:
+    """The window of an LDC file's TDI data centred on the merger, in A/E/T (LDC manual eq. 57).
+
+    Reads only the rows needed. Returns {t_s, t_rel_s, A, E, T, dt, Tobs, N, tc_abs_s, params}: t_s the absolute
+    sample times [s], params the source header (LDC_SOURCE_GROUP)."""
+    import h5py
+
+    with h5py.File(path, "r") as f:
+        src = f[LDC_SOURCE_GROUP]
+        params = {k: (v[()].decode() if isinstance(v[()], bytes) else v[()]) for k, v in src.items() if k != "hphcData"}
+        tdi = f[LDC_TDI_DATASET]
+        t_probe = tdi[:2048, 0]
+        dt = float(np.median(np.diff(t_probe)))
+        tc = float(params["CoalescenceTime"])
+        n_keep = int(round(duration / dt))
+        start = int(round(((tc - 0.5 * n_keep * dt) - float(t_probe[0])) / dt))
+        if start < 0 or start + n_keep > tdi.shape[0]:
+            raise ValueError(f"{path}: window [{start}:{start + n_keep}] outside TDIdata shape {tdi.shape}")
+        crop = tdi[start:start + n_keep]
+
+    t, X, Y, Z = crop[:, 0], crop[:, 1], crop[:, 2], crop[:, 3]
+    t_s = t.astype(np.float64)
+    return dict(t_s=t_s, t_rel_s=t_s - tc, A=(Z - X) / np.sqrt(2.0), E=(X - 2.0 * Y + Z) / np.sqrt(6.0),
+                T=(X + Y + Z) / np.sqrt(3.0), dt=dt, Tobs=float(n_keep * dt), N=n_keep, tc_abs_s=tc, params=params)
+
+
 def make_radler(out: Path = DATA / "radler") -> None:
     names = ("x_obs_ours_1d.npy", "z_true_1d.npy")
     if not _skip(out, names):
@@ -129,7 +159,6 @@ def _radler_components(out: Path, names) -> None:
               f"    wget {LDC_NOISELESS_URL} -P {_rel(DATA)}")
         return
     C.import_mbhb_ns()
-    from mbhb_ns.ldc import load_merger_window
     import simulator
 
     s = np.asarray(simulator.whiten_ldc_window(load_merger_window(str(h5))), np.float32).reshape(2, -1)
@@ -146,7 +175,6 @@ def _radler_observation(out: Path, names) -> None:
         raise SystemExit(f"{LDC_FILE} not found in data/radler/ or data/. Download it with\n"
                          f"    wget {LDC_URL} -P {DATA}")
     C.import_mbhb_ns()                                # rippleGW before mbhb_ns (see there)
-    from mbhb_ns.ldc import load_merger_window
     import simulator
 
     window = load_merger_window(str(h5))

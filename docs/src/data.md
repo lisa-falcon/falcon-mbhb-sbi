@@ -28,7 +28,7 @@ Other options: `--seed` (injection population, default 20261029), `--chunk` (inj
 All observations go through the same whitening as the simulations ([`simulator.py`](simulator.md)), and all truths
 are 11-column SSB vectors ([`coordinates.py`](coordinates.md)).
 
-- **`--radler`.** Loads the one-day window centred on the merger (`mbhb_ns.ldc.load_merger_window`), whitens it
+- **`--radler`.** Loads the one-day window centred on the merger (`load_merger_window`), whitens it
   (`simulator.whiten_ldc_window`) and reads the truth from the file header (`coordinates.ldc_params_to_z`).
   `components.npz` is the noiseless LDC signal through the same chain, with `noise = x_obs - s`.
 - **`--injections N`.** Reads the 11 uniform priors of `config_1src.yml` (`graph.z`). Injection i gets three uint32
@@ -54,6 +54,8 @@ for sources).
 - `prior_bounds(config)`: the `(11, 2)` prior box of `config_1src.yml`.
 - `draw_population(bounds, n, seed)`: parameters `(n, 11)` and the per-injection seeds.
 - `partner_truths(indices, seed)`, `source_folder(n, spacing)`, `find_ldc_file(name)`: helpers of the steps.
+- `load_merger_window(path, duration=86400)`: the one-day TDI window of an LDC file centred on the merger, in A/E/T,
+  with the source header (`params`).
 - `INJECTION_SEED = 20261029`, `SOURCES_NOISE_SEED = 20261207`, `SOURCES_INDICES = (54, 97, 34)`.
 
 ## Pitfalls

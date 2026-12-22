@@ -1,6 +1,6 @@
 """The physics: whitened LISA A/E data of MBHB sources in the fixed one-day Radler window, and its falcon nodes.
 
-Waveform and response come from mbhb_ns (blackjax-mbhb: IMRPhenomD via rippleGW + the LISA response); this module
+Waveform and response come from mbhb_ns (mbhb-ns: IMRPhenomD via rippleGW + the LISA response); this module
 evaluates them in batched, jitted JAX calls and applies the observation preprocessing of the real Radler data:
 
     signal:  PhenomD + response on the synthesis FFT grid, smooth low-frequency turn-on, irfft -> TD at the fixed
@@ -42,14 +42,63 @@ _PIPELINES = {}                   # one ObservationPipeline per signal_padding, 
 
 # ---------------------------------------------------------------------------------------------- mbhb_ns stack
 def import_stack():
-    """Import mbhb_sbi's data helpers (and with them mbhb_ns, JAX); returns (mbhb_sbi.data, to_whitened_td).
+    """Import mbhb_sbi's data grid (and with it mbhb_ns, JAX); returns (mbhb_sbi.data, to_whitened_td).
     The import order matters: see coordinates.import_mbhb_ns."""
     C.import_mbhb_ns()
     from mbhb_sbi import data as sbdata
-    from mbhb_sbi.tokens import to_whitened_td
     import jax
     jax.config.update("jax_compilation_cache_dir", None)
     return sbdata, to_whitened_td
+
+
+_T_START = {}                     # window_t_start per (n_td, dt)
+
+
+def window_t_start(grid) -> float:
+    """Time [s] of the first sample of the fixed observation window: the start of mbhb_ns's standard one-day merger
+    window (simulate_td of the reference injection), which is also the start of the Radler window."""
+    key = (grid.n_td, grid.dt)
+    if key not in _T_START:
+        C.import_mbhb_ns()
+        from mbhb_ns.params import injection_array
+        from mbhb_ns.simulate import simulate_td
+        w = simulate_td(np.asarray(injection_array()), key=None, duration=grid.n_td * grid.dt, dt=grid.dt,
+                        fixed_shape=True)
+        _T_START[key] = float(np.asarray(w["t_s"])[0])
+    return _T_START[key]
+
+
+def process_window(window: dict, grid) -> np.ndarray:
+    """A TD window {A, E, t_s, dt[, N]} -> the whitened band vector (4 M,) = [Re A, Im A, Re E, Im E]: Tukey taper
+    (alpha mbhb_sbi.data.TUKEY_ALPHA), dt * rfft, analysis band, origin at the absolute time 0 (phase ramp
+    e^{-2 pi i f t_s[0]}), whitening sqrt(4 df / PSD)."""
+    from scipy.signal.windows import tukey
+    from mbhb_sbi.data import TUKEY_ALPHA
+
+    win = tukey(window["N"] if "N" in window else len(window["A"]), TUKEY_ALPHA)
+    d = window["dt"] * np.fft.rfft(win[:, None] * np.stack([window["A"], window["E"]], -1), axis=0)[grid.band_mask]
+    d = d * np.exp(-2j * np.pi * np.asarray(grid.fs_band) * float(window["t_s"][0]))[:, None]
+    d = d * grid.whiten
+    return np.concatenate([d[:, 0].real, d[:, 0].imag, d[:, 1].real, d[:, 1].imag])
+
+
+def to_whitened_td(x: np.ndarray, grid) -> np.ndarray:
+    """Whitened band vector(s) (..., 4 M) (process_window) -> whitened TD data (..., 2, n) on the window's samples:
+    undo the phase ramp of the window start (window_t_start), embed the band in the full rfft grid, irfft, scaled
+    by n / (2 sqrt(M)) so that whitened noise has unit variance per TD sample."""
+    x = np.asarray(x)
+    M = len(grid.fs_band)
+    assert x.shape[-1] == 4 * M
+    lead = x.shape[:-1]
+    xf = x.reshape(-1, 4 * M)
+    d = np.stack([xf[:, 0 * M:1 * M] + 1j * xf[:, 1 * M:2 * M],
+                  xf[:, 2 * M:3 * M] + 1j * xf[:, 3 * M:4 * M]], axis=1)
+    d = d * np.exp(2j * np.pi * np.asarray(grid.fs_band) * window_t_start(grid))[None, None, :]
+    n = grid.n_td
+    full = np.zeros(lead + (2, n // 2 + 1), dtype=complex).reshape(-1, 2, n // 2 + 1)
+    full[:, :, np.asarray(grid.band_mask)] = d
+    y = np.fft.irfft(full, n=n, axis=-1) * (n / (2.0 * np.sqrt(M)))
+    return y.reshape(lead + (2, n))
 
 
 class ObservationPipeline:
@@ -71,7 +120,6 @@ class ObservationPipeline:
         from mbhb_ns import response as resp
         from mbhb_ns.constants import MSUN
         from mbhb_ns.utils import _FREQ_TIME_CONST
-        from mbhb_sbi.tokens import _window_t_start
 
         self._jax, self._jnp = jax, jnp
         self.grid = grid = sbdata.make_grid()
@@ -91,7 +139,7 @@ class ObservationPipeline:
         self._chol = jnp.linalg.cholesky(0.5 * (psd + jnp.conj(jnp.swapaxes(psd, -1, -2))))
         self._n_int = len(interior)
         # fixed observation window and the synthesis grid
-        self.t_start = float(_window_t_start(grid))
+        self.t_start = window_t_start(grid)
         self.signal_padding = int(signal_padding)
         self.n_synthesis = self.signal_padding * n
         self.crop_start = (self.n_synthesis - n) // 2
@@ -204,11 +252,11 @@ def pipeline(signal_padding: int = 1) -> ObservationPipeline:
 
 
 def whiten_ldc_window(window: dict) -> np.ndarray:
-    """An LDC TD window (mbhb_ns.ldc.load_merger_window) -> the whitened observation (2, n) float32, through the
-    same preprocessing as every simulation (mbhb_sbi.data.process_window + to_whitened_td)."""
+    """An LDC TD window (data.load_merger_window) -> the whitened observation (2, n) float32, through the same
+    preprocessing as every simulation (process_window + to_whitened_td)."""
     sbdata, to_td = import_stack()
     grid = sbdata.make_grid()
-    y = to_td(sbdata.process_window(window, grid), grid)
+    y = to_td(process_window(window, grid), grid)
     return np.asarray(y).reshape(2, -1).astype(np.float32)
 
 
